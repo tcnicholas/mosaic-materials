@@ -1,0 +1,32 @@
+# --- Python cache ---
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+*.ipynb_checkpoints/
+
+# --- test coverage ---
+**/.coverage
+coverage.xml
+
+# --- ruff ---
+.ruff_cache/
+
+# --- local files ---
+.vscode
+.venv
+**/.DS_Store
+local.ipynb
+.local
+l*.ipynb
+example/
+**/log.lammps
+
+# --- Sphinx build artifacts ---
+docs/_build/
+docs/_doctrees/
+docs/.doctrees/
+docs/_autosummary/
+docs/source/_autoapi/
