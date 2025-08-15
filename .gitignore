@@ -19,7 +19,7 @@ coverage.xml
 .venv
 **/.DS_Store
 local.ipynb
-.local
+.local*
 l*.ipynb
 example/
 **/log.lammps
@@ -30,3 +30,4 @@ docs/_doctrees/
 docs/.doctrees/
 docs/_autosummary/
 docs/source/_autoapi/
+local-lammps.sh

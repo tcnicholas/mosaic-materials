@@ -3,10 +3,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from mosaic_materials.state import SimulationState
+from mosaic_materials.state.state import SimulationState
 
 # === Base Constraint class ===
-
 
 class Constraint(ABC):
     def __init__(self, weight: float = 1.0):

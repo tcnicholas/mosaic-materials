@@ -81,91 +81,74 @@ def rodrigues(
 
 @njit(fastmath=True)
 def _rotate_cluster_inplace(
-    pos_old: np.ndarray,  # float64[:,3]
-    img_old: np.ndarray,  # int32[:,3]
-    L: np.ndarray,  # float64[3]
-    axis: np.ndarray,  # float64[3], must be unit‐length
-    theta: float,  # radians
-    pos_new: np.ndarray,  # float64[:,3], same shape as pos_old
-    img_new: np.ndarray,  # int32[:,3], same shape as img_old
+    pos_old,   # float64[:,3]  wrapped
+    img_old,   # int32[:,3]
+    L,         # float64[3]
+    axis,      # float64[3], unit
+    theta,     # float64
+    w,         # float64[:]  (masses for COM; ones for centroid)
+    pos_new,   # float64[:,3]
+    img_new,   # int32[:,3]
 ) -> None:
+
     n = pos_old.shape[0]
 
-    # --- 1) compute center‐of‐mass in absolute coords ---
-    com0 = 0.0
-    com1 = 0.0
-    com2 = 0.0
+    # --- weighted centroid in unwrapped coords ---
+    wsum = 0.0
+    c0 = 0.0
+    c1 = 0.0
+    c2 = 0.0
     for i in range(n):
-        com0 += pos_old[i, 0] + img_old[i, 0] * L[0]
-        com1 += pos_old[i, 1] + img_old[i, 1] * L[1]
-        com2 += pos_old[i, 2] + img_old[i, 2] * L[2]
+        wi = w[i]
+        a0 = pos_old[i, 0] + img_old[i, 0] * L[0]
+        a1 = pos_old[i, 1] + img_old[i, 1] * L[1]
+        a2 = pos_old[i, 2] + img_old[i, 2] * L[2]
+        c0 += wi * a0
+        c1 += wi * a1
+        c2 += wi * a2
+        wsum += wi
 
-    com0 /= n
-    com1 /= n
-    com2 /= n
+    invw = 1.0 / wsum
+    c0 *= invw
+    c1 *= invw
+    c2 *= invw
 
+    # --- Rodrigues rotation about centroid ---
     cos_t = np.cos(theta)
     sin_t = np.sin(theta)
-    one_minus_cos = 1.0 - cos_t
+    one_mc = 1.0 - cos_t
+    b0, b1, b2 = axis[0], axis[1], axis[2]
 
-    b0 = axis[0]
-    b1 = axis[1]
-    b2 = axis[2]
-
-    # --- 2) for each atom, rotate and re‐wrap ---
     for i in range(n):
-        # absolute old
         a0 = pos_old[i, 0] + img_old[i, 0] * L[0]
         a1 = pos_old[i, 1] + img_old[i, 1] * L[1]
         a2 = pos_old[i, 2] + img_old[i, 2] * L[2]
 
-        # relative to COM
-        v0_0 = a0 - com0
-        v0_1 = a1 - com1
-        v0_2 = a2 - com2
+        v0 = a0 - c0
+        v1 = a1 - c1
+        v2 = a2 - c2
 
-        # cross b × v0
-        cx = b1 * v0_2 - b2 * v0_1
-        cy = b2 * v0_0 - b0 * v0_2
-        cz = b0 * v0_1 - b1 * v0_0
+        cx = b1 * v2 - b2 * v1
+        cy = b2 * v0 - b0 * v2
+        cz = b0 * v1 - b1 * v0
 
-        # dot b · v0
-        dot = b0 * v0_0 + b1 * v0_1 + b2 * v0_2
+        dot = b0 * v0 + b1 * v1 + b2 * v2
 
-        # Rodrigues: r = v0*cosθ + (b×v0)*sinθ + b*(b·v0)*(1−cosθ)
-        r0_0 = v0_0 * cos_t
-        r0_1 = v0_1 * cos_t
-        r0_2 = v0_2 * cos_t
+        r0 = v0 * cos_t + cx * sin_t + b0 * dot * one_mc
+        r1 = v1 * cos_t + cy * sin_t + b1 * dot * one_mc
+        r2 = v2 * cos_t + cz * sin_t + b2 * dot * one_mc
 
-        r1_0 = cx * sin_t
-        r1_1 = cy * sin_t
-        r1_2 = cz * sin_t
+        abs0 = r0 + c0
+        abs1 = r1 + c1
+        abs2 = r2 + c2
 
-        tmp = dot * one_minus_cos
-        r2_0 = b0 * tmp
-        r2_1 = b1 * tmp
-        r2_2 = b2 * tmp
+        img0 = int(np.floor(abs0 / L[0]))
+        img1 = int(np.floor(abs1 / L[1]))
+        img2 = int(np.floor(abs2 / L[2]))
 
-        rot0 = r0_0 + r1_0 + r2_0
-        rot1 = r0_1 + r1_1 + r2_1
-        rot2 = r0_2 + r1_2 + r2_2
-
-        # back to absolute & wrap
-        abs0 = rot0 + com0
-        abs1 = rot1 + com1
-        abs2 = rot2 + com2
-
-        # new image tag & fractional position
-        img_i0 = np.floor(abs0 / L[0])
-        pos_i0 = abs0 - img_i0 * L[0]
-        img_i1 = np.floor(abs1 / L[1])
-        pos_i1 = abs1 - img_i1 * L[1]
-        img_i2 = np.floor(abs2 / L[2])
-        pos_i2 = abs2 - img_i2 * L[2]
-
-        pos_new[i, 0] = pos_i0
-        pos_new[i, 1] = pos_i1
-        pos_new[i, 2] = pos_i2
-        img_new[i, 0] = img_i0
-        img_new[i, 1] = img_i1
-        img_new[i, 2] = img_i2
+        pos_new[i, 0] = abs0 - img0 * L[0]
+        pos_new[i, 1] = abs1 - img1 * L[1]
+        pos_new[i, 2] = abs2 - img2 * L[2]
+        img_new[i, 0] = img0
+        img_new[i, 1] = img1
+        img_new[i, 2] = img2

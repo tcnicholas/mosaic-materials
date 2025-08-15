@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import bisect
 import warnings
+from collections.abc import Iterable
 from functools import cached_property
-from typing import Any, Iterable
+from typing import Any
 
 import ase
 import numpy as np
@@ -59,7 +60,7 @@ class System:
         return fractional_coords @ self.cell
 
     def atoms_in_molecule(self, mol_id: int) -> npt.NDArray[np.int_]:
-        """Return the LAMMPS atom IDs that have molecule‐tag == mol_id."""
+        """Return the LAMMPS atom IDs that have molecule-tag == mol_id."""
 
         try:
             return self._molecule_atom_map[mol_id]
@@ -92,6 +93,14 @@ class System:
         atom_ids = self.atoms_in_molecule(mol)
 
         return mol, atom_ids
+    
+    def get_masses_for(
+        self, 
+        atom_ids: npt.NDArray[np.int_]
+    ) -> npt.NDArray[np.floating]:
+        """Get the atomic masses for a given array of atom IDs."""
+
+        return self.atomic_masses[atom_ids]
 
     def refresh_box(self, units: UnitStyle) -> None:
         """Reload the box vectors from LAMMPS and rebuild any geometry-
@@ -194,6 +203,7 @@ class System:
     @cached_property
     def molecule_index(self) -> dict[int, int]:
         """Map each molecule-tag → its index in `all_molecule_ids`."""
+    
         return {m: i for i, m in enumerate(self.all_molecule_ids)}
 
     @cached_property
@@ -214,6 +224,19 @@ class System:
 
         _, counts = np.unique(self.molecule_tags, return_counts=True)
         return counts
+    
+    @cached_property
+    def atomic_masses(self) -> npt.NDArray[np.floating]:
+        """Get the atomic masses of all atom types in the system, 1-indexed."""
+
+        ids = self.lmp.gather_atoms("type")
+        masses = infer_masses(self.lmp)
+
+        out = np.empty(len(ids) + 1, dtype=np.float64)
+        out[0] = 0.0
+        out[1:] = [masses[int(i)] for i in ids]
+
+        return out
 
     @cached_property
     def _molecule_atom_map(self) -> dict[int, np.ndarray]:
@@ -233,7 +256,12 @@ class System:
         return {mol: np.array(aids, dtype=int) for mol, aids in d.items()}
 
     def _invalidate_caches(self):
-        for attr in ("all_atom_ids", "all_molecule_ids", "_molecule_atom_map"):
+        for attr in (
+            "all_atom_ids", 
+            "all_molecule_ids", 
+            "_molecule_atom_map",
+            "atomic_masses",
+        ):
             self.__dict__.pop(attr, None)
 
 

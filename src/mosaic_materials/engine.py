@@ -48,7 +48,7 @@ class MCEngine:
         seed: int | None = None,
     ):
         # --- LAMPS backend ---
-        self.lmp = LammpsLibrary(cores=cores, mode=mode)
+        self.lmp = LammpsLibrary(cores=cores)
         self._closed = False
         self._finaliser = weakref.finalize(self, self._unsafe_close)
 

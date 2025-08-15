@@ -6,7 +6,9 @@ from mosaic_materials.moves.utils import _rotate_cluster_inplace, random_vector
 
 class RotateMove(BaseMove):
     """
-    Rotate a cluster of atoms about its center-of-mass by a random angle.
+    Rigid-body rotation about a pivot:
+        - pivot="com": mass-weighted center of mass
+        - pivot="centroid": geometric centroid (equal weights)
     """
 
     tuning_param = "max_angle"
@@ -16,12 +18,20 @@ class RotateMove(BaseMove):
         engine,
         atom_ids: list[int],
         max_angle: float,
+        pivot: str = "com",
         rng: np.random.Generator | None = None,
     ):
         super().__init__(engine, atom_ids, rng)
         self.max_angle = max_angle
+        self.pivot = pivot
+        self.weights = (
+            self.system.masses_for(self.atom_ids)
+            if self.pivot == "com"
+            else np.ones(len(self.atom_ids), dtype=np.float64)
+        )
 
     def propose(self) -> None:
+    
         # --- random axis & angle ---
         L = self.system.cell_lengths
         axis = random_vector(self.rng.random(), self.rng.random())
@@ -34,6 +44,7 @@ class RotateMove(BaseMove):
             L,
             axis,
             theta,
+            self.weights,
             self.pos_new,
             self.img_new,
         )

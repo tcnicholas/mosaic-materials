@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 
 from mosaic_materials.constraints.constraint import Constraint
-from mosaic_materials.state import SimulationState
+from mosaic_materials.state.state import SimulationState
 
 if TYPE_CHECKING:
     from mosaic_materials.engine import MCEngine
@@ -81,7 +81,7 @@ class RDFConstraint(Constraint):
         )
 
         if self.engine._needs_compute:
-            self.engine.lmp.command("run 0")
+            self.engine.lmp.command("run 1")
 
         result = self.engine.lmp.extract_compute(
             self._compute_id, 0, 2, self._nbins, self._arr_width

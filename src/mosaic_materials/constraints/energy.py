@@ -3,7 +3,7 @@ from __future__ import annotations
 from ase.units import kB
 
 from mosaic_materials.constraints import Constraint
-from mosaic_materials.state import SimulationState
+from mosaic_materials.state.state import SimulationState
 
 
 class EnthalpyConstraint(Constraint):

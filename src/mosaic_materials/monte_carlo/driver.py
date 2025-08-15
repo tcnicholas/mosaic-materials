@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Final, Sequence
+from collections.abc import Sequence
+from typing import Final
 
 import numpy as np
 from ase.units import kB
@@ -9,7 +10,7 @@ from mosaic_materials.monte_carlo.adapt import MoveSpec
 from mosaic_materials.monte_carlo.callbacks import DriverCallback
 from mosaic_materials.monte_carlo.criteria import npt_accept, nvt_accept
 from mosaic_materials.monte_carlo.schedules import Schedule
-from mosaic_materials.state import SimulationState
+from mosaic_materials.state.state import SimulationState
 
 MIN_TEMPERATURE: Final[float] = 1e-9  # K
 

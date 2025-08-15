@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Type, TypeVar
+from typing import Any, TypeVar
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -77,7 +77,7 @@ class ScatteringData:
 
     @classmethod
     def from_file(
-        cls: Type[T],
+        cls: type[T],
         path: str | Path,
         sigmas: float | npt.NDArray[np.floating] | None = None,
         multiply_q: bool = False,
