@@ -70,8 +70,6 @@ class VolumeMove(MoveStrategy):
 
         # --- propose δlnV ---
         δ = self.rng.uniform(-self.max_dlnv, +self.max_dlnv)
-        print(f"Volume change: δ = {δ:.6f} (max = {self.max_dlnv})")
-        δ = 0.1
         lam = np.exp(δ / 3)
         hi_new = hi_old * lam
 
