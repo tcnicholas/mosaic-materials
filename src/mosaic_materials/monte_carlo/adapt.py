@@ -41,16 +41,13 @@ class MoveSpec:
 
     def __post_init__(self):
         if self.tuning_param is None and self.tuning_params is None:
-            # try single
             tp = getattr(self.move_class, "tuning_param", None)
-            # or plural
             tps = getattr(self.move_class, "tuning_params", None)
             if tps is not None:
                 self.tuning_params = tuple(tps)
             elif tp is not None:
                 self.tuning_param = tp
 
-        # Normalise into a list of names to update
         if self.tuning_params is None:
             self._param_names: list[str] = (
                 [self.tuning_param] if self.tuning_param else []
@@ -58,16 +55,14 @@ class MoveSpec:
         else:
             self._param_names = list(self.tuning_params)
 
-        # Sanity checks
         if not self._param_names:
             pass
         else:
-            # ensure kwargs contain all parameters
             missing = [p for p in self._param_names if p not in self.kwargs]
             if missing:
                 raise ValueError(f"Missing parameter(s) in kwargs: {missing}")
-            if self.adjustment_factor <= 1.0:
-                raise ValueError("adjustment_factor must be > 1.0")
+            if self.adjustment_factor < 1.0:
+                raise ValueError("adjustment_factor must be >= 1.0")
 
         if self.adjust_mode not in ("all", "alternate"):
             raise ValueError("adjust_mode must be 'all' or 'alternate'")
@@ -75,7 +70,10 @@ class MoveSpec:
     def instantiate(self, engine, rng: np.random.Generator) -> MoveStrategy:
         atom_ids = self.selector(engine.system, rng)
         return self.move_class(
-            engine, atom_ids=atom_ids, rng=rng, **self.kwargs # type: ignore[call-arg]
+            engine, # type: ignore[call-arg]
+            atom_ids=atom_ids, 
+            rng=rng, 
+            **self.kwargs
         )
 
     def record(self, accepted: bool) -> None:
@@ -87,6 +85,7 @@ class MoveSpec:
         - Else: divide them by `adjustment_factor`.
         - Applies optional min/max clamps if provided.
         """
+
         self._trial_count += 1
         if accepted:
             self._accept_count += 1

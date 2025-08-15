@@ -25,7 +25,7 @@ class RotateMove(BaseMove):
         self.max_angle = max_angle
         self.pivot = pivot
         self.weights = (
-            self.system.masses_for(self.atom_ids)
+            self.system.get_masses_for(self.atom_ids)
             if self.pivot == "com"
             else np.ones(len(self.atom_ids), dtype=np.float64)
         )

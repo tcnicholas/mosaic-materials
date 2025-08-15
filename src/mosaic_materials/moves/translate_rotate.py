@@ -30,7 +30,7 @@ class TranslateRotateMove(BaseMove):
         self.max_angle = max_angle
         self.pivot = pivot
         self.weights = (
-            self.system.masses_for(self.atom_ids)
+            self.system.get_masses_for(self.atom_ids)
             if self.pivot == "com"
             else np.ones(len(self.atom_ids), dtype=np.float64)
         )
@@ -40,9 +40,9 @@ class TranslateRotateMove(BaseMove):
         self._img_rot = self.img_old.copy()
 
     def propose(self) -> None:
-        L = self.system.cell_lengths
 
         # --- draw rotation: random axis & symmetric angle ---
+        L = self.system.cell_lengths
         axis = random_vector(self.rng.random(), self.rng.random())
         theta = np.deg2rad(self.rng.uniform(-self.max_angle, self.max_angle))
 
@@ -54,8 +54,8 @@ class TranslateRotateMove(BaseMove):
             axis,
             theta,
             self.weights,
-            self.pos_new,
-            self.img_new,
+            self._pos_rot,
+            self._img_rot,
         )
 
         # --- draw translation: random direction & length in [0, max_disp] ---
@@ -64,7 +64,7 @@ class TranslateRotateMove(BaseMove):
         disp = direction * length  # Cartesian displacement
 
         # --- apply translation in unwrapped space, then re-wrap ---
-        cart_rot = self._pos_rot + self._img_rot * L  # unwrapped rotated
+        cart_rot = self._pos_rot + self._img_rot * L
         cart_new = cart_rot + disp
 
         img_new = np.floor_divide(cart_new, L).astype(int)

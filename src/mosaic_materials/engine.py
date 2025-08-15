@@ -201,7 +201,7 @@ class MCEngine:
             cell=cell,
             pbc=True,
         )
-        atoms.info["mol-id"] = molecule_ids
+        atoms.arrays["mol-id"] = molecule_ids
 
         return atoms
 
