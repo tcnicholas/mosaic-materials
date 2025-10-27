@@ -106,7 +106,7 @@ class StructureFactorConstraint(Constraint, ABC):
 
         self._rsum = fourier_rsum(self.q_exp, rdf_c._r_values).T
 
-        self._rsum_ones = self._rsum.sum(axis=0)###
+        self._rsum_ones = self._rsum.sum(axis=0)
 
     def compute(self, state: SimulationState) -> float:
         """
@@ -177,10 +177,6 @@ class StructureFactorConstraint(Constraint, ABC):
         gr
             The g(r) array from the RDFConstraint, shape (n_pairs, n_bins).
         """
-
-        assert self.engine is not None, "install() must be called first"
-        assert self._rsum is not None, "install() must set _rsum"
-        assert self._constants is not None, "install() must set _constants"
 
         rho0 = self.engine.system.atomic_number_density
 
@@ -254,6 +250,7 @@ class TotalRDFConstraint(Constraint, ABC):
         sigma: np.ndarray | float = 1.0,
         weight: float = 1.0,
         minimise_differences: bool = False,
+        is_dofr: bool = False,
     ):
         """
         Parameters
@@ -286,6 +283,7 @@ class TotalRDFConstraint(Constraint, ABC):
         self.rdf_name: str = rdf_constraint_name
         self.sigma: npt.NDArray[np.floating] | float = sigma
         self.minimise_differences: bool = minimise_differences
+        self.is_dofr: bool = is_dofr
 
         self._rdf = None
         self._mask: npt.NDArray[np.bool_] | None = None
@@ -348,6 +346,9 @@ class TotalRDFConstraint(Constraint, ABC):
                     " as RDF bins."
                 )
         
+        if self.is_dofr:
+            self.mult = 4 * np.pi * r_sel * self.engine.system.atomic_number_density
+        
         self._mask = mask
         self._r_aligned = r_sel
         self._gr_exp_aligned = gr_interp
@@ -365,6 +366,9 @@ class TotalRDFConstraint(Constraint, ABC):
         g_sel = g_mat[:, self._mask]
         partials = (g_sel - 1.0) * self._constants[:, None]
         total_gr = partials.sum(axis=0)
+
+        if self.is_dofr:
+            total_gr *= self.mult
 
         # --- 3) minimise differences if requested ---
         if self.minimise_differences:

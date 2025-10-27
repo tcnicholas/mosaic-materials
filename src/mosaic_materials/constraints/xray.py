@@ -8,6 +8,7 @@ from ase.data import atomic_numbers
 
 from mosaic_materials.constraints.total_scattering import (
     StructureFactorConstraint,
+    TotalRDFConstraint,
 )
 from mosaic_materials.state.composition import Composition
 
@@ -79,8 +80,60 @@ class XrayStructureFactorConstraint(StructureFactorConstraint):
         rho0 = self.engine.system.atomic_number_density
 
         diffs = gr - 1.0                    # (n_pairs, n_bins)
-        raw = diffs.dot(self._rsum)         # (n_pairs, n_Q)            # type: ignore
+        raw = diffs.dot(self._rsum)         # (n_pairs, n_Q)      # type: ignore
         return raw * self._constants * rho0 # elementwise → (n_pairs, n_Q)
+
+
+class XrayTotalRDFConstraint(TotalRDFConstraint):
+    """ Total radial distribution constraint for neutron scattering data. """
+
+    def __init__(
+        self,
+        name: str,
+        r_exp: npt.NDArray[np.floating],
+        gr_exp: npt.NDArray[np.floating],
+        rdf_constraint_name: str = "c_rdf",
+        sigma: np.ndarray | float = 1.0,
+        weight: float = 1.0,
+        minimise_differences: bool = False,
+        is_dofr: bool = False,
+    ):
+        super().__init__(
+            name=name,
+            r_exp=r_exp,
+            gr_exp=gr_exp,
+            rdf_constraint_name=rdf_constraint_name,
+            sigma=sigma,
+            weight=weight,
+            minimise_differences=minimise_differences,
+            is_dofr=is_dofr,
+        )
+    
+    def install(self, engine: MCEngine) -> None:
+        """ Install the neutron scattering constraint. """
+
+        assert engine.system is not None, (
+            "System must be set before installing "
+            "NeutronTotalRadialDistributionConstraint."
+        )
+
+        super().install(engine)
+
+        norm = np.sum([
+            engine.system.composition.atomic_fraction(i) * atomic_numbers[i]
+            for i in engine.system.elements
+        ]) ** 2
+
+        self._constants = np.array(
+            [
+                (2 - int(i == j))
+                * atomic_numbers[i]
+                * atomic_numbers[j]
+                * engine.system.composition.atomic_fraction(i)
+                * engine.system.composition.atomic_fraction(j)
+                for i, j in engine.system.element_pairs
+            ]
+        ) / norm
 
 
 def form_factors(
@@ -162,7 +215,7 @@ XRAY_SCATTERING_FACTORS: npt.NDArray[np.float64] = np.array(
             0.049879,
             2.201590,
             0.001305,
-        ],  # H nu8§z
+        ],  # H
         [
             0.873400,
             9.103700,

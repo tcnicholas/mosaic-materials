@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
@@ -429,3 +431,119 @@ class ScatteringData:
         props["y_proc"] = y_b[peaks]
 
         return peaks, props
+
+    def apply_finite_box_correction(
+        self,
+        r_max: float,
+        *,
+        inplace: bool = False,
+        normalise: str = "center",
+        atol_uniform: float = 1e-6,
+    ) -> ScatteringData:
+        """
+        Convolve y(Q) with the simulation-box window function.
+
+        This applies the standard finite-box correction:
+
+            y_corr(Q) = (y * K)(Q)
+
+        where K(Q) = sinc(Q * r_max) = sin(Q r_max) / (Q r_max).
+
+        Parameters
+        ----------
+        r_max
+            Maximum real-space distance represented by your configuration,
+            typically 0.5 * min(Lx, Ly, Lz) (Å).
+        inplace
+            If True, modify this object and return self. Otherwise return a new 
+            object.
+        normalise
+            How to normalize the discrete kernel:
+            - "center": force K[0]==1 (preserves peak heights locally; default).
+            - "sum":    normalize so sum(K) == 1 (preserves DC level).
+        atol_uniform
+            Tolerance used to assert that Q is (approximately) uniformly spaced.
+
+        Returns
+        -------
+        ScatteringData
+            Corrected data (self if inplace=True).
+
+        Notes
+        -----
+        * This mirrors RMCProfile's 'box-function' convolution (Fourier 
+        transform of a real-space top-hat window). You should use the same r_max
+        you use when truncating G(r) in your own transforms.
+        * Requires an approximately uniform Q grid. If your grid is not uniform,
+        resample first (e.g. with np.interp) onto a uniform grid.
+        """
+
+        Q = self.x
+        y = self.y
+
+        if Q.size < 3:
+            raise ValueError("Need at least 3 points to apply box correction.")
+
+        dQ = np.diff(Q)
+        # check uniform spacing (relative to median step)
+        dQ_med = float(np.median(dQ))
+        if not np.allclose(
+            dQ, dQ_med, rtol=0, atol=atol_uniform * max(1.0, abs(dQ_med))
+        ):
+            raise ValueError(
+                "apply_finite_box_correction requires ~uniform Q spacing. "
+                "Resample your data onto a uniform grid first."
+            )
+
+        N = Q.size
+        # Build a *relative* Q grid centered at zero with same spacing and 
+        # length N. This samples the kernel at (Q_i - Q_center) so we can do 
+        # linear convolution via FFT.
+        # Use an odd-length center index when possible to put the main lobe 
+        # exactly at index 0 in the rolled array.
+        center = N // 2
+        Q_rel = ( np.arange(N) - center ) * dQ_med
+
+        # sinc(x) with x = Q_rel * r_max; use np.sinc with pi-convention
+        # np.sinc(u) = sin(pi u) / (pi u) -> want sin(x)/x, so u = x/pi
+        x = Q_rel * float(r_max)
+        K = np.sinc(x / np.pi)  # equals sin(x)/x, well-defined at x=0
+
+        if normalise == "center":
+            if K[center] != 0.0:
+                K = K / K[center]
+        elif normalise == "sum":
+            s = K.sum()
+            if s != 0.0:
+                K = K / s
+        else:
+            raise ValueError("normalize must be 'center' or 'sum'.")
+
+        # ---- linear convolution via FFT with zero-padding ----
+        # Length for linear conv result = N + N - 1
+        out_len = 2 * N - 1
+        fft_len = 1 << (out_len - 1).bit_length()
+
+        Y = np.fft.rfft(np.pad(y, (0, fft_len - N), mode="constant"))
+        Kf = np.fft.rfft(np.pad(K, (0, fft_len - N), mode="constant"))
+
+        conv_full = np.fft.irfft(Y * Kf, n=fft_len)
+        conv_full = conv_full[:out_len]  # drop padding tail
+
+        # Extract the central N samples aligned with original Q
+        start = (out_len - N) // 2
+        y_corr = conv_full[start : start + N].copy()
+
+        if inplace:
+            self.data[:, 1] = y_corr
+            return self
+
+        new = ScatteringData(
+            data=np.column_stack((Q.copy(), y_corr)),
+            sigmas=(
+                self._weight_array.copy() if not self.single_weight 
+                else float(self._weight_array[0])
+            ),
+            multiply_q=self.multiply_q,
+        )
+        return new

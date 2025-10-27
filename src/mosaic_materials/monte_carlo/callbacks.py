@@ -3,9 +3,10 @@ from __future__ import annotations
 import csv
 import logging
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Sequence
+from typing import TYPE_CHECKING, Callable
 
 from mosaic_materials.monte_carlo.adapt import MoveSpec
 
@@ -34,13 +35,14 @@ def summary_logger(
     include_temperature: bool = True,
     include_beta: bool = False,
     include_pressure: bool = True,
+    include_volume: bool = True,
 ):
     """
     Append one row every `interval` steps with:
 
       - step
       - timestamp (local ISO8601)
-      - [temperature_K], [beta], [pressure]
+      - [temperature_K], [beta], [pressure], [volume]
       - total_accepted, total_rejected
       - [per-constraint costs]
       - avg_time_per_step
@@ -75,6 +77,8 @@ def summary_logger(
                 fieldnames.append("beta")
             if include_pressure:
                 fieldnames.append("pressure")
+            if include_volume:
+                fieldnames.append("volume")
 
             fieldnames += [
                 "total_accepted",
@@ -107,6 +111,8 @@ def summary_logger(
             row["pressure"] = (
                 "" if driver.pressure is None else float(driver.pressure)
             )
+        if include_volume:
+            row["volume"] = float(V)
 
         if include_constraints:
             for name in fieldnames:

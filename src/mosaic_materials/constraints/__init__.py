@@ -11,7 +11,10 @@ from mosaic_materials.constraints.total_scattering import (
     StructureFactorConstraint,
     TotalRDFConstraint,
 )
-from mosaic_materials.constraints.xray import XrayStructureFactorConstraint
+from mosaic_materials.constraints.xray import (
+    XrayStructureFactorConstraint,
+    XrayTotalRDFConstraint,
+)
 
 __all__ = [
     "Constraint",
