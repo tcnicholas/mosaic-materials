@@ -15,13 +15,13 @@ if TYPE_CHECKING:
 
 DriverCallback = Callable[
     [
-        "MCDriver",  # main driver
-        int,  # step
-        MoveSpec,  # which move‐spec was used
-        bool,  # accepted?
-        float,  # χ²
-        float,  # U
-        float,  # V
+        "MCDriver", # main driver
+        int,        # step
+        MoveSpec,   # which move‐spec was used
+        bool,       # accepted?
+        float,      # χ²
+        float,      # U
+        float,      # V
     ],
     None,
 ]
@@ -129,17 +129,15 @@ def summary_logger(
 def move_magnitude_tuning_logger(
     move_specs: Sequence[MoveSpec],
     logger: logging.Logger | None = None,
-) -> Callable[..., None]:
-    """A callback that logs tuning parameter changes for each MoveSpec."""
+):
+    """Log when a MoveSpec changes any of its tuned parameters."""
 
     logger = logger or logging.getLogger(__name__)
 
-    last_values = {
-        spec.name: spec.kwargs.get(spec.tuning_param)
-        if spec.tuning_param is not None
-        else None
-        for spec in move_specs
-    }
+    last_values: dict[tuple[str, str], float | None] = {}
+    for spec in move_specs:
+        for pname in getattr(spec, "_param_names", []):
+            last_values[(spec.name, pname)] = spec.kwargs.get(pname)
 
     def tuning_logger(
         driver,
@@ -150,20 +148,27 @@ def move_magnitude_tuning_logger(
         U: float,
         V: float,
     ):
-        tp = spec.tuning_param
-        if tp is None:
-            return
-        prev = last_values[spec.name]
-        current = spec.kwargs[tp]
-        if prev is None or current == prev:
+
+        param_names = getattr(spec, "_param_names", [])
+        if not param_names:
             return
 
-        arrow = "↑" if current > prev else "↓"
+        for pname in param_names:
+            key = (spec.name, pname)
+            prev = last_values.get(key)
+            current = spec.kwargs[pname]
 
-        logger.info(
-            f"[step {step:5d}] {spec.name}.{tp}: "
-            f"{prev:.4g} {arrow} {current:.4g}"
-        )
-        last_values[spec.name] = current
+            # first time or unchanged → skip
+            if prev is None or current == prev:
+                last_values[key] = current
+                continue
+
+            arrow = "↑" if current > prev else "↓"
+            logger.info(
+                f"[step {step:6d}] {spec.name}.{pname}: "
+                f"{prev:.4g} {arrow} {current:.4g}"
+            )
+            last_values[key] = current
 
     return tuning_logger
+

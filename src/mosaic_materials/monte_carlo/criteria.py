@@ -33,7 +33,7 @@ def npt_accept(
     chi2_old: float = 0.0,
     chi2_new: float = 0.0,
     *,
-    log_volume_proposal: bool = True,  # True for Δ = ln V proposals (your move)
+    log_volume_proposal: bool = True,  # True for Δ = ln V proposals
     rng: np.random.Generator | None = None,
 ) -> bool:
     """

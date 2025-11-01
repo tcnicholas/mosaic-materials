@@ -437,7 +437,7 @@ class ScatteringData:
         r_max: float,
         *,
         inplace: bool = False,
-        normalise: str = "center",
+        normalise: str = "sum",
         atol_uniform: float = 1e-6,
     ) -> ScatteringData:
         """
@@ -452,7 +452,7 @@ class ScatteringData:
         Parameters
         ----------
         r_max
-            Maximum real-space distance represented by your configuration,
+            Maximum real-space distance represented by the configuration,
             typically 0.5 * min(Lx, Ly, Lz) (Å).
         inplace
             If True, modify this object and return self. Otherwise return a new 
@@ -485,7 +485,6 @@ class ScatteringData:
             raise ValueError("Need at least 3 points to apply box correction.")
 
         dQ = np.diff(Q)
-        # check uniform spacing (relative to median step)
         dQ_med = float(np.median(dQ))
         if not np.allclose(
             dQ, dQ_med, rtol=0, atol=atol_uniform * max(1.0, abs(dQ_med))
@@ -517,7 +516,7 @@ class ScatteringData:
             if s != 0.0:
                 K = K / s
         else:
-            raise ValueError("normalize must be 'center' or 'sum'.")
+            raise ValueError("normalise must be 'center' or 'sum'.")
 
         # ---- linear convolution via FFT with zero-padding ----
         # Length for linear conv result = N + N - 1

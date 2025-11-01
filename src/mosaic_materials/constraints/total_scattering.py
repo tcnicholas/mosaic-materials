@@ -273,6 +273,9 @@ class TotalRDFConstraint(Constraint, ABC):
             If True, apply analytical scaling to minimise the differences
             between the computed and experimental patterns. If False, compute 
             the raw χ².
+        is_dofr
+            If True, the experimental data is in D(r) = 4πrρ₀G(r) form,
+            and the computed G(r) will be converted to D(r) before comparison.
         """
 
         super().__init__(weight=weight)

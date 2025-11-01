@@ -100,6 +100,7 @@ class MCDriver:
         """Run `n_steps` of MC."""
 
         for step in range(1, n_steps + 1):
+
             # --- update T & P (if applicable) ---
             self._update_thermo_controls(step)
 
