@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mosaic-materials"
-version = "0.1.5"
+version = "0.1.6"
 description = "Monte-Carlo optimisation with scattering and interatomic-potential constraints for materials."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.9"
@@ -54,7 +54,7 @@ dev = ["bumpver", "ruff"]
 publish = ["build", "twine"]
 
 [tool.bumpver]
-current_version = "0.1.5"
+current_version = "0.1.6"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump {old_version} -> {new_version}"
 commit = true
