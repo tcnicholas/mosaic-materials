@@ -21,6 +21,7 @@ __all__ = [
     "EnthalpyConstraint",
     "RDFConstraint",
     "TotalRDFConstraint",
+    "XrayTotalRDFConstraint",
     "NeutronTotalRDFConstraint",
     "StructureFactorConstraint",
     "XrayStructureFactorConstraint",

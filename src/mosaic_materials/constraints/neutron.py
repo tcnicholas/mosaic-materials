@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 # === Neutron scattering lengths in femtometers (fm) ===
 
 _fm_to_m = 1e-15
-""" Conversion factor from femtometers to angstroms. """
+""" Conversion factor from femtometers to metres. """
 
 _neutron_scattering_lengths: dict[str, float] = {
     "H1": -3.7406,  # fm
@@ -48,7 +48,7 @@ class NeutronStructureFactorConstraint(StructureFactorConstraint):
         sigma: npt.NDArray[np.floating] | float = 1.0,
         weight: float = 1.0,
         scattering_lengths: dict[str, float] | None = None,
-        deuteration_ratio: float = 1.0,
+        deuteration_ratio: float = 0.0,
         multiply_by_q: bool = False,
         minimise_differences: bool = False,
     ):
@@ -82,6 +82,7 @@ class NeutronStructureFactorConstraint(StructureFactorConstraint):
             + self._b_map["H2"] * self.deuteration_ratio
         )
 
+        # 1e28 converts b_i*b_j from m² to barns (1 barn = 1e-28 m²).
         prefac = 4 * np.pi * 1e28
 
         self._constants = np.array(
@@ -147,7 +148,7 @@ class NeutronTotalRDFConstraint(TotalRDFConstraint):
                 * self._b_map[j]
                 * _fm_to_m
                 * _fm_to_m
-                * 1e28
+                * 1e28  # m² -> barns
                 * engine.system.composition.atomic_fraction(i)
                 * engine.system.composition.atomic_fraction(j)
                 for i, j in engine.system.element_pairs

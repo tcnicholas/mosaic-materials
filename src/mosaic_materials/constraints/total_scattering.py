@@ -76,11 +76,6 @@ class StructureFactorConstraint(Constraint, ABC):
         self._rsum: npt.NDArray[np.floating] | None = None
         self._constants: npt.NDArray[np.floating] | None = None
 
-        self._rsum_ones: npt.NDArray[np.floating] | None = None
-        self._out_buf: npt.NDArray[np.floating] | None = None
-        self._work_diffs: npt.NDArray[np.floating] | None = None
-        self._ones_vec: npt.NDArray[np.floating] | None = None
-
     def install(self, engine: MCEngine) -> None:
         """
         Nothing to install in LAMMPS itself. We compute required constants.
@@ -105,8 +100,6 @@ class StructureFactorConstraint(Constraint, ABC):
         )
 
         self._rsum = fourier_rsum(self.q_exp, rdf_c._r_values).T
-
-        self._rsum_ones = self._rsum.sum(axis=0)
 
     def compute(self, state: SimulationState) -> float:
         """
@@ -349,9 +342,6 @@ class TotalRDFConstraint(Constraint, ABC):
                     " as RDF bins."
                 )
         
-        if self.is_dofr:
-            self.mult = 4 * np.pi * r_sel * self.engine.system.atomic_number_density
-        
         self._mask = mask
         self._r_aligned = r_sel
         self._gr_exp_aligned = gr_interp
@@ -371,7 +361,10 @@ class TotalRDFConstraint(Constraint, ABC):
         total_gr = partials.sum(axis=0)
 
         if self.is_dofr:
-            total_gr *= self.mult
+            # recompute the D(r) prefactor with the *current* density so the
+            # comparison stays correct under NPT volume changes.
+            rho0 = self.engine.system.atomic_number_density
+            total_gr *= 4.0 * np.pi * self._r_aligned * rho0
 
         # --- 3) minimise differences if requested ---
         if self.minimise_differences:

@@ -481,8 +481,15 @@ def sort_atom_types(atom_types: dict[int, str]):
     for t, sym in atom_types.items():
         type_groups[sym]["types"].append(t)
 
-    for data in type_groups.values():
+    for sym, data in type_groups.items():
         ids = sorted(data["types"])
+        if ids != list(range(ids[0], ids[-1] + 1)):
+            raise ValueError(
+                f"Atom types for element {sym!r} are not contiguous "
+                f"({ids}): the LAMMPS range pattern '{ids[0]}*{ids[-1]}' "
+                "would include other elements' types and corrupt the "
+                "partial RDFs."
+            )
         if len(ids) > 1:
             data["pattern"] = f"{ids[0]}*{ids[-1]}"
         else:

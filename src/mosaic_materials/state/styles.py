@@ -140,7 +140,7 @@ def normalise_boundary(b: BoundaryInput) -> Boundary:
         if p not in allowed:
             raise ValueError(
                 f"Invalid boundary style '{p}' at position {i}; allowed: "
-                "{sorted(allowed)}"
+                f"{sorted(allowed)}"
             )
         normalised.append(p)  # type: ignore
 

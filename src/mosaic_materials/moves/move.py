@@ -6,6 +6,10 @@ import numpy as np
 class MoveStrategy(ABC):
     """Abstract base class for MC move strategies."""
 
+    changes_box: bool = False
+    """Set True on moves that alter the simulation box (used e.g. by the
+    trajectory writer to decide whether to store the cell each frame)."""
+
     @abstractmethod
     def propose(self) -> None:
         """Make a trial change, and send it into LAMMPS."""

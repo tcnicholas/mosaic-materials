@@ -12,6 +12,7 @@ class VolumeMove(MoveStrategy):
     """
 
     tuning_param = "max_dlnv"
+    changes_box = True
 
     def __init__(
         self,
@@ -25,6 +26,12 @@ class VolumeMove(MoveStrategy):
         self.engine = engine
         self.lmp = engine.lmp
         self.system = engine.system
+
+        if self.system.prism.is_skewed():
+            raise ValueError(
+                "VolumeMove assumes an orthorhombic box; triclinic cells "
+                "are not supported."
+            )
         self.max_dlnv = max_dlnv
         self.rigid_molecules = rigid_molecules
         self.rng = rng or np.random.default_rng()
@@ -56,7 +63,11 @@ class VolumeMove(MoveStrategy):
     def propose(self) -> None:
 
         # --- old box & volume ---
-        _, hi_old, *_ = self.lmp.extract_box()
+        lo_old, hi_old, *_ = self.lmp.extract_box()
+        if not np.allclose(np.asarray(lo_old), 0.0):
+            raise ValueError(
+                "VolumeMove assumes the box origin is at (0, 0, 0)."
+            )
         hi_old = np.array(hi_old)
         V_old = hi_old.prod()
 
@@ -79,9 +90,9 @@ class VolumeMove(MoveStrategy):
         # --- change box in LAMMPS & system ---
         cmd = (
             f"change_box all "
-            f"x final 0.0 {hi_new[0]:.6f} "
-            f"y final 0.0 {hi_new[1]:.6f} "
-            f"z final 0.0 {hi_new[2]:.6f} " +
+            f"x final 0.0 {hi_new[0]:.17g} "
+            f"y final 0.0 {hi_new[1]:.17g} "
+            f"z final 0.0 {hi_new[2]:.17g} " +
             ("remap" if not self.rigid_molecules else "")
         )
         self.lmp.command(cmd)
@@ -112,9 +123,9 @@ class VolumeMove(MoveStrategy):
         # restore the old box.
         cmd = (
             f"change_box all "
-            f"x final 0.0 {self.hi_old[0]:.6f} "
-            f"y final 0.0 {self.hi_old[1]:.6f} "
-            f"z final 0.0 {self.hi_old[2]:.6f} "
+            f"x final 0.0 {self.hi_old[0]:.17g} "
+            f"y final 0.0 {self.hi_old[1]:.17g} "
+            f"z final 0.0 {self.hi_old[2]:.17g} "
         )
         self.lmp.command(cmd)
         self.engine.system.refresh_box(self.engine.units)

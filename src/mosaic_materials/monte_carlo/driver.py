@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Final
 
 import numpy as np
-from ase.units import kB
+from ase.units import GPa, kB
 
 from mosaic_materials.monte_carlo.adapt import MoveSpec
 from mosaic_materials.monte_carlo.callbacks import DriverCallback
@@ -21,6 +21,9 @@ class MCDriver:
       - Drives NVT (or NPT, if pressure_schedule provided)
       - Tunes each MoveSpec's tuning parameter to hit its target acceptance
       - Applies temperature/pressure schedules
+
+    Pressure schedules supply values in GPa; they are converted to eV/Å³
+    internally so that beta * (dU + P dV) is dimensionless.
     """
 
     def __init__(
@@ -32,6 +35,11 @@ class MCDriver:
         callbacks: Sequence[DriverCallback] = (),
     ):
         # --- engine state ---
+        if engine.units != "metal":
+            raise ValueError(
+                "MCDriver assumes LAMMPS 'metal' units (energies in eV, "
+                f"distances in Å); engine has units {engine.units!r}."
+            )
         self.engine = engine
         self.system = engine.system
         self.rng = engine.rng
@@ -60,7 +68,7 @@ class MCDriver:
         self._U = (
             self._enthalpy_c.compute(self.state) if self._enthalpy_c else 0.0
         )
-        self._V = np.prod(self.system.cell_lengths)
+        self._V = float(self.engine.lmp.get_thermo("vol"))
 
     def register_callback(self, cb: DriverCallback) -> None:
         """Add another function to be called every step."""
@@ -96,13 +104,13 @@ class MCDriver:
             else None
         )
 
-    def run(self, n_steps: int):
+    def run(self, n_steps: int, start: int = 0):
         """Run `n_steps` of MC."""
 
         for step in range(1, n_steps + 1):
 
             # --- update T & P (if applicable) ---
-            self._update_thermo_controls(step)
+            self._update_thermo_controls(step + start)
 
             # --- pick & instantiate a move ---
             spec: MoveSpec = self.rng.choice(self.move_specs)
@@ -116,6 +124,10 @@ class MCDriver:
             # --- propose ---
             move.propose()
             self.engine.lmp.command("run 1 post no")
+
+            # the run above refreshed forces/computes; constraints must not
+            # trigger a second (redundant) force evaluation this step.
+            self.engine._needs_compute = False
 
             # --- compute on a scratch state (trial only) ---
             trial_state = SimulationState()
@@ -142,7 +154,10 @@ class MCDriver:
                     rng=self.rng,
                 )
             else:
-                N = self.system.all_atom_ids.size
+                # volume moves know how many independent points they scaled
+                # (molecules for rigid-molecule scaling, atoms otherwise).
+                jac = getattr(move, "jacobian_power", None)
+                N = jac() if jac is not None else self.system.all_atom_ids.size
                 accept = npt_accept(
                     U_old,
                     U_new,
@@ -150,7 +165,7 @@ class MCDriver:
                     V_new,
                     N,
                     self.beta,
-                    self.pressure,
+                    self.pressure * GPa,  # GPa -> eV/Å³
                     chi2_old=χ2_old,
                     chi2_new=χ2_new,
                     rng=self.rng,
@@ -175,6 +190,9 @@ class MCDriver:
 
             # --- call all callbacks ---
             for cb in self.callbacks:
-                cb(self, step, spec, accept, self._chi2, self._U, self._V)
+                cb(
+                    self, step + start,
+                    spec, accept, self._chi2, self._U, self._V
+                )
 
-            yield step, spec.name, accept, self._chi2, self._U, self._V
+            yield step + start, spec.name, accept, self._chi2, self._U, self._V

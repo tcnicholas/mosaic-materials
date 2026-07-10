@@ -94,7 +94,7 @@ class ScatteringData:
         ----------
         path
             Path to the data file.
-        weight
+        sigmas
             If the file has no sigma column, broadcast this scalar (or 1D array)
             to all points.  If None and file has 3 columns, use column 3.
             Defaults to 1.0 if neither provided.

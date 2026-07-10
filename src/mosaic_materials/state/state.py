@@ -24,7 +24,7 @@ class SimulationState:
     """ Radial distribution function (RDF) data.
 
     `rs` is the radial distances, and `rdf` is the corresponding RDF values.
-    The shape of `rdf` is (n_bins, n_pairs), where `n_bins` is the number of 
+    The shape of `rdf` is (n_pairs, n_bins), where `n_bins` is the number of 
     radial bins and `n_pairs` is the number of element pairs in the system.
 
     These values will be used for total scattering calculations.

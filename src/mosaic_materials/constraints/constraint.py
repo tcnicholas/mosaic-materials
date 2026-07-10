@@ -45,5 +45,10 @@ class Constraint(ABC):
     def __del__(self):
         """Ensure teardown is called when the constraint is deleted."""
 
-        self.teardown()
+        try:
+            if self.installed:
+                self.teardown()
+        except Exception:
+            # never raise from __del__ (e.g. engine already closed)
+            pass
         self.engine = None

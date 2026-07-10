@@ -53,7 +53,7 @@ class RDFConstraint(Constraint):
         engine.register_compute(cid)
 
         engine.lmp.command("neighbor 1.0 bin")
-        engine.lmp.command("neigh_modify delay 200 every 1 check yes")
+        engine.lmp.command("neigh_modify delay 0 every 1 check yes")
         engine.lmp.command("neigh_modify one 100000 page 1000000")
         engine.lmp.command(f"comm_modify cutoff {r_max + self.cutoff_buffer}")
         engine.lmp.command(
@@ -83,6 +83,13 @@ class RDFConstraint(Constraint):
         if self.engine._needs_compute:
             self.engine.lmp.command("run 1")
 
+        if self.r_max > min(self.engine.system.cell_lengths) / 2 + 1e-9:
+            raise RuntimeError(
+                f"RDF r_max={self.r_max:.4f} Å exceeds half the smallest "
+                "cell length; g(r) would be biased by periodic images. "
+                "(Did an NPT run compress the box below 2*r_max?)"
+            )
+
         result = self.engine.lmp.extract_compute(
             self._compute_id, 0, 2, self._nbins, self._arr_width
         )
@@ -105,7 +112,8 @@ class RDFConstraint(Constraint):
     def teardown(self) -> None:
         """Remove the RDF compute from LAMMPS."""
 
-        assert self.engine is not None, "Engine must be set before teardown."
+        if self.engine is None:
+            return
 
         if self._compute_id:
             self.engine.lmp.command(f"uncompute {self._compute_id}")

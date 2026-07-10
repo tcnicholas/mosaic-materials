@@ -85,7 +85,7 @@ class XrayStructureFactorConstraint(StructureFactorConstraint):
 
 
 class XrayTotalRDFConstraint(TotalRDFConstraint):
-    """ Total radial distribution constraint for neutron scattering data. """
+    """ Total radial distribution constraint for X-ray scattering data. """
 
     def __init__(
         self,
@@ -110,11 +110,11 @@ class XrayTotalRDFConstraint(TotalRDFConstraint):
         )
     
     def install(self, engine: MCEngine) -> None:
-        """ Install the neutron scattering constraint. """
+        """ Install the X-ray scattering constraint. """
 
         assert engine.system is not None, (
             "System must be set before installing "
-            "NeutronTotalRadialDistributionConstraint."
+            "XrayTotalRDFConstraint."
         )
 
         super().install(engine)
@@ -164,6 +164,15 @@ def form_factors(
         [XRAY_SCATTERING_FACTORS[atomic_numbers[el]] for el in elements],
         dtype=float,
     )
+
+    if np.isnan(coeffs).any():
+        missing = [
+            el for el, row in zip(elements, coeffs) if np.isnan(row).any()
+        ]
+        raise ValueError(
+            "No X-ray form-factor coefficients tabulated for element(s): "
+            f"{missing}. Add them to XRAY_SCATTERING_FACTORS."
+        )
 
     A, a, B, b, C, c, D, d, E = coeffs.T  # each is shape (n_el,)
 
@@ -349,15 +358,15 @@ XRAY_SCATTERING_FACTORS: npt.NDArray[np.float64] = np.array(
             1.115100,
         ],  # Al
         [
-            np.nan,
-            np.nan,
-            np.nan,
-            np.nan,
-            np.nan,
-            np.nan,
-            np.nan,
-            np.nan,
-            np.nan,
+            6.291500,
+            2.438600,
+            3.035300,
+            32.333700,
+            1.989100,
+            0.678500,
+            1.541000,
+            81.693700,
+            1.140700,
         ],  # Si
         [
             6.434500,

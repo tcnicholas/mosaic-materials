@@ -10,7 +10,10 @@ readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.9"
 dependencies = [
     "ase>=3.26.0",
+    "h5py>=3.0",
+    "matplotlib>=3.5",
     "numba>=0.60.0",
+    "numpy>=1.23",
     "pylammpsmpi>=0.2.39",
 ]
 authors = [{ name = "Thomas C. Nicholas", email = "tcnicholas@me.com" }]
