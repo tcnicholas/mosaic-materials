@@ -44,6 +44,21 @@ class MCDriver:
         self.system = engine.system
         self.rng = engine.rng
 
+        # move proposals reconstruct unwrapped coordinates with
+        # orthorhombic-only arithmetic (pos + img * cell_lengths); on a
+        # skewed cell the proposal itself is physically wrong and no
+        # downstream gate can catch it (both RDF paths and LAMMPS see
+        # the same wrong configuration). Refuse rather than sample
+        # garbage. See .plans/review-response/01-correctness-gate.md (A).
+        prism = getattr(self.system, "prism", None)
+        if prism is not None and prism.is_skewed():
+            raise ValueError(
+                "MCDriver requires an orthorhombic cell: move proposals "
+                "use orthorhombic unwrap arithmetic and are physically "
+                "wrong on skewed cells "
+                "(.plans/review-response/01-correctness-gate.md, item A)."
+            )
+
         # --- available moves ---
         self.move_specs = list(move_specs)
 

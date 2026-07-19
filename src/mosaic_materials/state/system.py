@@ -115,7 +115,19 @@ class System:
         """For every molecule in the box, shift all its atoms so that they lie
         in a single periodic image.  Writes the new coordinates and image flags
         back into LAMMPS, so that the simulation starts in a fully “unwrapped”
-        state."""
+        state.
+
+        Orthorhombic-only: the shift arithmetic uses per-axis cell
+        lengths and is physically wrong on skewed cells, so those are
+        refused (.plans/review-response/01-correctness-gate.md, item A).
+        """
+
+        if self.prism.is_skewed():
+            raise ValueError(
+                "System.unwrap uses orthorhombic per-axis arithmetic and "
+                "is physically wrong on skewed cells "
+                "(.plans/review-response/01-correctness-gate.md, item A)."
+            )
 
         L = self.cell_lengths
 
