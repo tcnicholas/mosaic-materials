@@ -165,6 +165,19 @@ class RDFConstraint(Constraint):
         system = engine.system
 
         ids = np.asarray(engine.lmp.gather_atoms("id"), dtype=np.int64)
+        # dense-ID contract (review-response 01-E): the id->index map is
+        # allocated at max(id)+1 and every provider path assumes gather
+        # order == index order; System validates this at construction,
+        # re-checked here because the native state outlives any System
+        # cache invalidation.
+        if not np.array_equal(
+            ids, np.arange(1, ids.size + 1, dtype=np.int64)
+        ):
+            raise ValueError(
+                "native RDF backend requires dense atom IDs 1..N in "
+                "gather order (review-response 01-E); renumber the "
+                "input before loading."
+            )
         types = np.asarray(engine.lmp.gather_atoms("type"), dtype=np.int64)
         positions = np.asarray(
             engine.lmp.gather_atoms("x"), dtype=np.float64

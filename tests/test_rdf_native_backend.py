@@ -687,6 +687,36 @@ def test_system_volume_cached_and_invalidated_by_refresh_box():
         assert v3 == pytest.approx(12.0**3)
 
 
+# --- dense atom-ID contract (review-response 01-E) ---
+
+
+def test_sparse_atom_ids_rejected_at_system_construction():
+    """IDs must be exactly 1..N in gather order: index maps and
+    provider paths assume dense order-aligned IDs."""
+
+    from mosaic_materials.state.system import System
+
+    engine = MCEngine(cores=1)
+    try:
+        engine.lmp.command("region r block 0 10 0 10 0 10 units box")
+        engine.lmp.command("create_box 1 r")
+        engine.lmp.command("mass 1 28.0855")
+        # sparse, gappy IDs: 2, 5, 9.
+        engine.lmp.create_atoms(
+            n=3,
+            id=[2, 5, 9],
+            type=[1, 1, 1],
+            x=[1.0, 1.0, 1.0, 3.0, 3.0, 3.0, 5.0, 5.0, 5.0],
+            v=None,
+            image=None,
+            shrinkexceed=False,
+        )
+        with pytest.raises(ValueError, match="01-E"):
+            System(engine.lmp, engine.units, atom_types={1: "Si"})
+    finally:
+        engine.close()
+
+
 # --- regression: LAMMPS tilt-factor ordering ---
 
 

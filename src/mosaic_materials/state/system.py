@@ -18,7 +18,14 @@ from mosaic_materials.state.styles import UnitStyle
 
 
 class System:
-    """Holds main system information."""
+    """Holds main system information.
+
+    Atom-ID contract: IDs must be exactly 1..N in gather order — several
+    paths (native RDF index maps, gather/scatter alignment, move
+    bookkeeping) assume dense order-aligned IDs, and sparse IDs would
+    mean silent memory blow-up or misaligned state. Validated at
+    construction; violated contracts raise (review-response 01-E).
+    """
 
     def __init__(
         self,
@@ -27,6 +34,19 @@ class System:
         atom_types: dict[int, str] | None = None,
     ):
         self.lmp = lmp
+
+        ids = np.asarray(lmp.gather_atoms("id"), dtype=np.int64)
+        if ids.size and not np.array_equal(
+            ids, np.arange(1, ids.size + 1, dtype=np.int64)
+        ):
+            raise ValueError(
+                "atom IDs must be exactly 1..N in gather order (dense, "
+                f"order-aligned); got min={ids.min()}, max={ids.max()}, "
+                f"N={ids.size}. Renumber the input (e.g. reset_atoms id) "
+                "before loading (review-response 01-E)."
+            )
+        # seed the cached property with the validated gather.
+        self.__dict__["all_atom_ids"] = ids
 
         self.cell = get_lammps_cell(lmp, units)
         self.prism = Prism(self.cell)
