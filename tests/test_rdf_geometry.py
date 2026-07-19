@@ -9,6 +9,7 @@ kernel — on reduced, deliberately unreduced, and pathological cells.
 
 import numpy as np
 import pytest
+from rdf_reference import enumerate_min_image, enumerate_shortest_vector
 
 from mosaic_materials.rdf.geometry import (
     image_shell_vectors,
@@ -17,32 +18,6 @@ from mosaic_materials.rdf.geometry import (
     reduce_cell,
     shortest_lattice_vector,
 )
-
-# --- independent reference implementations ---
-
-
-def enumerate_min_image(deltas, cell, shell=10):
-    """Brute-force nearest-image lengths over a (2*shell+1)^3 lattice
-    enumeration in the *raw* (unreduced) basis."""
-
-    rng = np.arange(-shell, shell + 1)
-    ns = np.array(np.meshgrid(rng, rng, rng)).T.reshape(-1, 3)
-    lattice = ns @ cell  # (K, 3)
-
-    deltas = np.atleast_2d(deltas)
-    # fold near the origin first so the shell is guaranteed wide enough
-    # even for scrambled bases.
-    s = deltas @ np.linalg.inv(cell)
-    folded = (s - np.rint(s)) @ cell
-    d = folded[:, None, :] + lattice[None, :, :]
-    return np.sqrt((d**2).sum(axis=2)).min(axis=1)
-
-
-def enumerate_shortest_vector(cell, shell=10):
-    rng = np.arange(-shell, shell + 1)
-    ns = np.array(np.meshgrid(rng, rng, rng)).T.reshape(-1, 3)
-    ns = ns[np.any(ns != 0, axis=1)]
-    return np.linalg.norm(ns @ cell, axis=1).min()
 
 
 def random_unimodular(rng, n_shears=6):
