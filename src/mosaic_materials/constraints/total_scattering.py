@@ -140,7 +140,7 @@ class StructureFactorConstraint(Constraint, ABC):
 
         # --- 3c) minimise differences if requested ---
         if self.minimise_differences:
-            total_fq = minimise_difference(total_fq, self.fq_exp)
+            total_fq = minimise_difference(total_fq, self.fq_exp, self.sigma)
 
         # --- 4) χ² against experimental pattern ---
         chi2 = np.sum((total_fq - self.fq_exp) ** 2 / self.sigma**2)
@@ -368,7 +368,9 @@ class TotalRDFConstraint(Constraint, ABC):
 
         # --- 3) minimise differences if requested ---
         if self.minimise_differences:
-            total_gr = minimise_difference(total_gr, self._gr_exp_aligned)
+            total_gr = minimise_difference(
+                total_gr, self._gr_exp_aligned, self._sigma_aligned
+            )
 
         # --- 4) χ² against experimental pattern ---
         chi2 = np.sum( 
@@ -462,20 +464,44 @@ def fourier_rsum(
     return kernel * r2dr  # shape (n_q, n_r)
 
 
-@njit(parallel=True, fastmath=True)
-def minimise_difference(calc: np.ndarray, expt: np.ndarray) -> np.ndarray:
+def minimise_difference(
+    calc: np.ndarray,
+    expt: np.ndarray,
+    sigma: np.ndarray | float | None = None,
+) -> np.ndarray:
     """
-    Scale `calc` by the factor s that minimises
+    Scale `calc` by the factor s that minimises the σ-weighted misfit
 
-        χ² = Σ_i[s*calc_i - expt_i]²
+        χ² = Σ_i [s*calc_i - expt_i]² / σ_i²
+        s  = (Σ calc_i·expt_i/σ_i²) / (Σ calc_i²/σ_i²)
 
-    s = (calc·expt) / (calc·calc)
+    matching the χ² the constraints actually evaluate. For UNIFORM σ —
+    a scalar, an omitted value, or a constant array (ScatteringData
+    materialises scalar sigmas as uniform arrays, so production
+    configurations arrive here as arrays) — the weights cancel exactly
+    and the historical unweighted op sequence is used verbatim: results
+    are bit-identical to the pre-weighting implementation. Genuinely
+    per-point σ changes the objective (review-response 01-C;
+    CHAIN-BREAKING for non-uniform σ). The uniformity test is exact
+    equality — no tolerance, so there is no hidden re-weighting cliff.
 
     Returns
     -------
     The scaled array `s * calc`.
     """
 
+    if sigma is None or np.ndim(sigma) == 0:
+        return _minimise_difference_unweighted(calc, expt)
+    sigma = np.asarray(sigma, dtype=np.float64)
+    if sigma.size == 0 or np.all(sigma == sigma.flat[0]):
+        return _minimise_difference_unweighted(calc, expt)
+    return _minimise_difference_weighted(calc, expt, sigma)
+
+
+@njit(parallel=True, fastmath=True)
+def _minimise_difference_unweighted(
+    calc: np.ndarray, expt: np.ndarray
+) -> np.ndarray:
     n = calc.shape[0]
     dot_cb = 0.0
     dot_cc = 0.0
@@ -484,6 +510,31 @@ def minimise_difference(calc: np.ndarray, expt: np.ndarray) -> np.ndarray:
         ci = calc[i]
         dot_cb += ci * expt[i]
         dot_cc += ci * ci
+
+    if dot_cc == 0.0:
+        return np.zeros(n, dtype=calc.dtype)
+
+    s = dot_cb / dot_cc
+    out = np.empty(n, dtype=calc.dtype)
+    for i in prange(n):
+        out[i] = calc[i] * s
+
+    return out
+
+
+@njit(parallel=True, fastmath=True)
+def _minimise_difference_weighted(
+    calc: np.ndarray, expt: np.ndarray, sigma: np.ndarray
+) -> np.ndarray:
+    n = calc.shape[0]
+    dot_cb = 0.0
+    dot_cc = 0.0
+
+    for i in range(n):
+        ci = calc[i]
+        w = 1.0 / (sigma[i] * sigma[i])
+        dot_cb += ci * expt[i] * w
+        dot_cc += ci * ci * w
 
     if dot_cc == 0.0:
         return np.zeros(n, dtype=calc.dtype)

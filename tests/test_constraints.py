@@ -143,3 +143,54 @@ def test_minimise_difference_zero_input():
     calc = np.zeros(10)
     expt = np.ones(10)
     assert np.allclose(minimise_difference(calc, expt), 0.0)
+    assert np.allclose(
+        minimise_difference(calc, expt, sigma=np.ones(10)), 0.0
+    )
+
+
+# --- sigma-weighted profiled scale (review-response 01-C) ---
+
+
+def test_minimise_difference_scalar_sigma_bit_identical():
+    """Scalar sigma must take the historical unweighted op sequence
+    verbatim: results are bit-identical with and without it."""
+
+    rng = np.random.default_rng(1)
+    calc = rng.normal(size=333)
+    expt = rng.normal(size=333)
+    base = minimise_difference(calc, expt)
+    np.testing.assert_array_equal(
+        minimise_difference(calc, expt, sigma=0.37), base
+    )
+    np.testing.assert_array_equal(
+        minimise_difference(calc, expt, sigma=None), base
+    )
+
+
+def test_minimise_difference_weighted_hand_example():
+    # s = (1*2/1 + 2*2/4) / (1/1 + 4/4) = 3/2
+    calc = np.array([1.0, 2.0])
+    expt = np.array([2.0, 2.0])
+    sigma = np.array([1.0, 2.0])
+    np.testing.assert_allclose(
+        minimise_difference(calc, expt, sigma), np.array([1.5, 3.0])
+    )
+
+
+def test_minimise_difference_uniform_array_sigma_bit_identical():
+    """ScatteringData materialises scalar sigmas as uniform ARRAYS, so
+    production configurations reach the profiler as arrays — uniform
+    arrays must take the unweighted path bit-exactly, or 01-C would
+    chain-break the very configurations it promises to preserve."""
+
+    rng = np.random.default_rng(2)
+    calc = rng.normal(size=100)
+    expt = rng.normal(size=100)
+
+    uniform = minimise_difference(calc, expt, sigma=np.full(100, 2.5))
+    np.testing.assert_array_equal(uniform, minimise_difference(calc, expt))
+
+    varying = minimise_difference(
+        calc, expt, sigma=rng.uniform(0.5, 3.0, size=100)
+    )
+    assert not np.allclose(varying, minimise_difference(calc, expt))
