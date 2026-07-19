@@ -324,11 +324,17 @@ class RDFConstraint(Constraint):
             positions = np.asarray(
                 self.engine.lmp.gather_atoms("x"), dtype=np.float64
             ).reshape(-1, 3)
-            # LAMMPS remapped/rescaled coordinates itself, so image
-            # flags must be re-gathered too; staged until acceptance.
-            self._pending_cell_images = np.asarray(
-                self.engine.lmp.gather_atoms("image"), dtype=np.int64
-            ).reshape(-1, 3)
+            # image flags: a rigid-molecule volume move scattered fresh
+            # ones itself, so gather those; a remap-mode move leaves
+            # images physically unchanged (pure rescale of wrapped
+            # coordinates) and LAMMPS's stored flags may be stale under
+            # the lazy-image contract — keep the committed native ones.
+            if getattr(move, "rigid_molecules", False):
+                self._pending_cell_images = np.asarray(
+                    self.engine.lmp.gather_atoms("image"), dtype=np.int64
+                ).reshape(-1, 3)
+            else:
+                self._pending_cell_images = self._native_images
             self._pending = self._native.propose_cell(cell, positions)
         elif isinstance(move, BaseMove):
             indices = self._id_to_index[np.asarray(move.atom_ids)]
@@ -391,6 +397,10 @@ class RDFConstraint(Constraint):
         legitimately rewrap atoms across periodic faces)."""
 
         assert self.backend == "native"
+
+        # a lazily-rejected move may have left stale trial coordinates
+        # in LAMMPS; reconcile before comparing.
+        self.engine.reconcile_lammps()
 
         cell = _box_matrix(self.engine.lmp)
         if not np.allclose(cell, self._native.cell, atol=1e-9):

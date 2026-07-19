@@ -128,6 +128,10 @@ class MCDriver:
 
         for step in range(1, n_steps + 1):
 
+            # --- reconcile any lazily-rejected coordinates BEFORE the
+            # next move reads or perturbs LAMMPS state ---
+            self.engine.reconcile_lammps()
+
             # --- update T & P (if applicable) ---
             self._update_thermo_controls(step + start)
 

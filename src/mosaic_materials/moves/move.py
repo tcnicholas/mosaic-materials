@@ -69,17 +69,31 @@ class BaseMove(MoveStrategy):
         self.img_new = self.img_old.copy()
 
     def _apply(self) -> None:
-        """Send pos_new/img_new into LAMMPS in one place."""
+        """Send pos_new (and, without a native provider, img_new) into
+        LAMMPS in one place.
+
+        Under the native provider LAMMPS image flags are allowed to go
+        stale: the energy never reads them, the provider's images are
+        authoritative, and `engine.flush_lammps_state` reconciles them
+        before anything externalises LAMMPS state."""
 
         self.lmp.scatter_atoms("x", self.pos_new, ids=self.atom_ids)
-        self.lmp.scatter_atoms("image", self.img_new, ids=self.atom_ids)
+        if getattr(self.engine, "_native_state_provider", None) is None:
+            self.lmp.scatter_atoms("image", self.img_new, ids=self.atom_ids)
 
     def accept(self) -> None:
         """By default, nothing special to do on accept."""
         pass
 
     def reject(self) -> None:
-        """Restore the original coordinates/images."""
+        """Restore the original coordinates/images.
 
+        Under the native provider the restore is lazy: the atoms are
+        marked dirty and reconciled in one scatter at the next driver
+        choke point, instead of two scatters per rejection here."""
+
+        if getattr(self.engine, "_native_state_provider", None) is not None:
+            self.engine.mark_lammps_dirty(self.atom_ids)
+            return
         self.lmp.scatter_atoms("x", self.pos_old, ids=self.atom_ids)
         self.lmp.scatter_atoms("image", self.img_old, ids=self.atom_ids)

@@ -71,6 +71,12 @@ class MCEngine:
         # their committed (positions, images) without a LAMMPS gather.
         self._native_state_provider = None
 
+        # atom IDs whose LAMMPS coordinates are stale trial values from a
+        # lazily-rejected move; reconciled in one scatter at the next
+        # step start (see reconcile_lammps). Only ever non-empty between
+        # a rejection and the next reconcile choke point.
+        self._lammps_dirty: list = []
+
     # --- properties for units / boundary / atom style ---
 
     @property
@@ -273,6 +279,44 @@ class MCEngine:
                 return
 
         raise KeyError(f"No constraint named {label!r}")
+
+    # --- lazy LAMMPS synchronisation (native-provider path) ---
+
+    def mark_lammps_dirty(self, atom_ids) -> None:
+        """Record that these atoms hold rejected trial coordinates in
+        LAMMPS; the committed values live in the native provider."""
+
+        self._lammps_dirty.append(np.asarray(atom_ids))
+
+    def reconcile_lammps(self) -> None:
+        """Scatter committed positions over any stale rejected-trial
+        coordinates, in one round-trip. A choke point: called at every
+        driver step start and before any gather-and-compare check.
+        Images are deliberately NOT restored here — LAMMPS images are
+        allowed to stale under the provider (energy never reads them);
+        `flush_lammps_state` reconciles them before externalisation."""
+
+        if not self._lammps_dirty:
+            return
+        provider = self._native_state_provider
+        assert provider is not None, "dirty state without a provider"
+        ids = np.unique(np.concatenate(self._lammps_dirty))
+        positions, _ = provider.positions_images(ids)
+        self.lmp.scatter_atoms("x", positions, ids=ids)
+        self._lammps_dirty.clear()
+
+    def flush_lammps_state(self) -> None:
+        """Fully reconcile LAMMPS with the committed native state —
+        positions AND image flags — before externalising LAMMPS state
+        (write_data, restart files, image-sensitive analysis)."""
+
+        self.reconcile_lammps()
+        provider = self._native_state_provider
+        if provider is None or self.system is None:
+            return
+        ids = self.system.all_atom_ids
+        _, images = provider.positions_images(ids)
+        self.lmp.scatter_atoms("image", images, ids=ids)
 
     # --- transactional move notifications ---
 

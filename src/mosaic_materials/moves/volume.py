@@ -76,8 +76,18 @@ class VolumeMove(MoveStrategy):
         self._last_V_old = V_old
 
         # --- snapshot coords/images ---
-        self.pos_old[:] = self.lmp.gather_atoms("x")
-        self.img_old[:] = self.lmp.gather_atoms("image")
+        # under the native provider, LAMMPS image flags may be stale
+        # (see BaseMove._apply) and the rigid-molecule COM unwrapping
+        # below needs true images — take both from the committed native
+        # state; otherwise gather from LAMMPS as before.
+        provider = getattr(self.engine, "_native_state_provider", None)
+        if provider is not None:
+            pos, img = provider.positions_images(self._ids)
+            self.pos_old[:] = pos
+            self.img_old[:] = img
+        else:
+            self.pos_old[:] = self.lmp.gather_atoms("x")
+            self.img_old[:] = self.lmp.gather_atoms("image")
 
         # --- propose δlnV ---
         δ = self.rng.uniform(-self.max_dlnv, +self.max_dlnv)

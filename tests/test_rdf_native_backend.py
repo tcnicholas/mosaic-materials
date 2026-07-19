@@ -462,6 +462,9 @@ def test_moves_source_old_state_from_native_provider():
         assert engine._native_state_provider is nat_c
 
         def assert_provider_matches_lammps(atom_ids):
+            # under the lazy-sync contract LAMMPS positions/images are
+            # only guaranteed current at the flush choke point.
+            engine.flush_lammps_state()
             pos, img = nat_c.positions_images(np.asarray(atom_ids))
             pos_l = engine.lmp.gather_atoms("x", ids=np.asarray(atom_ids))
             img_l = engine.lmp.gather_atoms("image", ids=np.asarray(atom_ids))
@@ -480,7 +483,9 @@ def test_moves_source_old_state_from_native_provider():
         engine.notify_move_accepted(move)
         assert_provider_matches_lammps(ids)
 
-        # rejected local move
+        # rejected local move: LAMMPS holds stale trial coordinates
+        # until the reconcile choke point (the phase-1c lazy contract);
+        # after reconciliation the states must agree again bit-for-bit.
         move = TranslateMove(engine, ids, max_disp=1.0, rng=rng)
         move.propose()
         engine.notify_move_proposed(move)
@@ -531,6 +536,104 @@ def test_lammps_backend_moves_still_gather():
         TranslateMove(engine, [1, 2], max_disp=0.5, rng=engine.rng)
         assert calls["gather"] == 2  # x + image, as before
         engine.lmp.gather_atoms = orig
+
+
+# --- lazy LAMMPS sync (phase 1c) — the transactional contract ---
+
+
+def test_lazy_reject_reconcile_rollback():
+    """A rejected move leaves stale trial coordinates in LAMMPS until
+    the next reconcile choke point, which must restore the committed
+    state bit-for-bit; images reconcile at flush_lammps_state."""
+
+    atoms = random_atoms(seed=15, n=30, mol_size=3)
+    with make_engine(atoms, seed=5) as engine:
+        nat_c = RDFConstraint(name="c_nat", r_max=4.0, backend="native")
+        engine.add_constraint(nat_c)
+        rng = engine.rng
+        ids = engine.system.pick_random_molecule(rng)[1]
+
+        committed_pos, committed_img = nat_c.positions_images(ids)
+
+        move = TranslateMove(engine, ids, max_disp=1.0, rng=rng)
+        move.propose()
+        engine.notify_move_proposed(move)
+        move.reject()
+        engine.notify_move_rejected(move)
+
+        # LAMMPS deliberately still holds the trial coordinates...
+        stale = engine.lmp.gather_atoms("x", ids=ids)
+        assert not np.array_equal(stale, committed_pos)
+        assert len(engine._lammps_dirty) == 1
+
+        # ...until the choke point reconciles, bit-for-bit.
+        engine.reconcile_lammps()
+        np.testing.assert_array_equal(
+            engine.lmp.gather_atoms("x", ids=ids), committed_pos
+        )
+        assert not engine._lammps_dirty
+
+        # native state itself was never touched by the rejection.
+        pos_after, img_after = nat_c.positions_images(ids)
+        np.testing.assert_array_equal(pos_after, committed_pos)
+        np.testing.assert_array_equal(img_after, committed_img)
+
+        # sync check reconciles internally and passes.
+        move = TranslateMove(engine, ids, max_disp=1.0, rng=rng)
+        move.propose()
+        engine.notify_move_proposed(move)
+        move.reject()
+        engine.notify_move_rejected(move)
+        nat_c.check_lammps_sync()
+
+        # images: stale in LAMMPS is allowed; flush restores them.
+        engine.flush_lammps_state()
+        np.testing.assert_array_equal(
+            engine.lmp.gather_atoms("image", ids=ids), committed_img
+        )
+
+
+def test_driver_run_with_lazy_sync_stays_consistent(tmp_path):
+    """End-to-end under the driver: lazy rejects + volume moves, then
+    the invariants: H == direct rebuild, sync check green."""
+
+    atoms = random_atoms(seed=16, n=45, mol_size=3)
+    with make_engine(atoms, seed=8) as engine:
+        nat_c = RDFConstraint(
+            name="c_nat", r_max=4.0, backend="native", dump_dir=tmp_path
+        )
+        engine.add_constraint(nat_c)
+
+        specs = [
+            MoveSpec(
+                name="translate",
+                move_class=TranslateMove,
+                selector=lambda system, rng: system.pick_random_molecule(
+                    rng
+                )[1],
+                kwargs={"max_disp": 1.2},
+            ),
+            MoveSpec(
+                name="volume",
+                move_class=VolumeMove,
+                selector=lambda system, rng: None,
+                kwargs={"max_dlnv": 0.02, "rigid_molecules": True},
+            ),
+        ]
+        driver = MCDriver(
+            engine,
+            specs,
+            temperature_schedule=ConstantSchedule(300.0),
+            pressure_schedule=ConstantSchedule(0.0),
+        )
+        for _ in driver.run(50):
+            pass
+
+        native = nat_c._native
+        assert native.rejected_moves > 0  # the lazy path was exercised
+        np.testing.assert_array_equal(native.h, native.full_recompute())
+        nat_c.check_lammps_sync()
+        native.rebase()
 
 
 # --- System.volume caching ---
