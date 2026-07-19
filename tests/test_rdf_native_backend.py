@@ -62,8 +62,13 @@ def compute_rdfs(engine, *constraints):
     [
         np.diag([11.0, 11.0, 11.0]),
         np.array([[11.0, 0, 0], [2.5, 10.0, 0], [1.0, 1.5, 12.0]]),
+        # tilts just inside the LAMMPS legality limit (|tilt| < L/2):
+        # the worst-reduced cell the oracle can represent. Unreduced
+        # cells beyond it are covered by the independent-enumeration
+        # gates in test_rdf_geometry/test_rdf_kernels.
+        np.array([[11.0, 0, 0], [5.4, 10.0, 0], [5.4, 4.9, 12.0]]),
     ],
-    ids=["cubic", "triclinic"],
+    ids=["cubic", "triclinic", "max-tilt"],
 )
 def test_native_matches_lammps_compute_rdf(cell):
     atoms = random_atoms(seed=0, cell=cell)
