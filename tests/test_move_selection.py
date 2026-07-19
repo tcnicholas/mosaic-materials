@@ -24,13 +24,19 @@ class _FakeLmp:
         return 1000.0
 
 
+class _FakeSystem:
+    # the driver reads the (cached) volume through System since the
+    # perf-campaign phase 1a; model that contract, not lmp.get_thermo.
+    volume = 1000.0
+
+
 class _FakeEngine:
     units = "metal"
-    system = object()
 
     def __init__(self, seed=0):
         self.rng = np.random.default_rng(seed)
         self.lmp = _FakeLmp()
+        self.system = _FakeSystem()
         self._enthalpy_constraint = None
         self._chi2_constraints = []
 

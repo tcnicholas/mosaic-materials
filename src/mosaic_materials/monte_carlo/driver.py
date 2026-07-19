@@ -78,7 +78,7 @@ class MCDriver:
         self._U = (
             self._enthalpy_c.compute(self.state) if self._enthalpy_c else 0.0
         )
-        self._V = float(self.engine.lmp.get_thermo("vol"))
+        self._V = self.system.volume
 
     def register_callback(self, cb: DriverCallback) -> None:
         """Add another function to be called every step."""
@@ -161,7 +161,8 @@ class MCDriver:
             if self._enthalpy_c:
                 trial_state.costs[self._enthalpy_c.label()] = float(U_new)
 
-            V_new = float(self.engine.lmp.get_thermo("vol"))
+            # cached in System; box moves invalidate it via refresh_box.
+            V_new = self.system.volume
 
             # --- decide acceptance (NVT or NPT) ---
             if self.pressure is None:

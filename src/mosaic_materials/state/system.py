@@ -44,6 +44,7 @@ class System:
         ) = sort_atom_types(self.atom_types)
 
         self.composition = get_atomic_fractions(lmp, self.atom_types)
+        self._volume_cache: float | None = None
 
     def fractional_coordinates(
         self, cartesian_coords: npt.NDArray[np.floating]
@@ -108,6 +109,7 @@ class System:
 
         self.cell = get_lammps_cell(self.lmp, units)
         self.prism = Prism(self.cell)
+        self._volume_cache = None
 
     def unwrap(self) -> None:
         """For every molecule in the box, shift all its atoms so that they lie
@@ -141,9 +143,17 @@ class System:
 
     @property
     def volume(self) -> float:
-        """Get the volume of the simulation box."""
+        """Volume of the simulation box (Å³).
 
-        return self.lmp.get_thermo("vol")
+        Cached: several constraints read it every evaluation and it only
+        changes when the box does. Every box change in-tree goes through
+        `refresh_box`, which invalidates the cache — any new code that
+        alters the LAMMPS box must do the same.
+        """
+
+        if self._volume_cache is None:
+            self._volume_cache = float(self.lmp.get_thermo("vol"))
+        return self._volume_cache
 
     @property
     def n_atoms(self) -> int:

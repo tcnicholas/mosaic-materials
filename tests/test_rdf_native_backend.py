@@ -446,6 +446,42 @@ def test_lammps_default_r_max_warns_on_triclinic():
         engine.add_constraint(RDFConstraint(name="c_lmp", backend="lammps"))
 
 
+# --- System.volume caching ---
+
+
+def test_system_volume_cached_and_invalidated_by_refresh_box():
+    """System.volume must hit LAMMPS once per box change: repeated reads
+    are served from cache, and refresh_box (the choke point every box
+    change in-tree goes through) invalidates it."""
+
+    atoms = random_atoms(seed=12, n=20)
+    with make_engine(atoms) as engine:
+        system = engine.system
+        calls = {"vol": 0}
+        orig = engine.lmp.get_thermo
+
+        def counting(name):
+            if name == "vol":
+                calls["vol"] += 1
+            return orig(name)
+
+        engine.lmp.get_thermo = counting
+        system._volume_cache = None  # start cold under the counter
+
+        v1 = system.volume
+        v2 = system.volume
+        assert v1 == v2 and calls["vol"] == 1
+
+        engine.lmp.command(
+            "change_box all x final 0.0 12.0 y final 0.0 12.0 "
+            "z final 0.0 12.0 remap"
+        )
+        system.refresh_box(engine.units)
+        v3 = system.volume
+        assert calls["vol"] == 2
+        assert v3 == pytest.approx(12.0**3)
+
+
 # --- regression: LAMMPS tilt-factor ordering ---
 
 
