@@ -146,6 +146,18 @@ class System:
         return self.lmp.get_thermo("vol")
 
     @property
+    def n_atoms(self) -> int:
+        """Number of atoms in the system."""
+
+        return int(self.all_atom_ids.size)
+
+    @property
+    def n_molecules(self) -> int:
+        """Number of molecules in the system."""
+
+        return int(self.all_molecule_ids.size)
+
+    @property
     def atomic_number_density(self) -> float:
         """Get the atomic number density (atom/Å3)."""
 
@@ -285,7 +297,8 @@ def get_lammps_cell(
 ) -> npt.NDArray[np.floating]:
     """Get the simulation box from LAMMPS."""
 
-    boxlo, boxhi, xy, xz, yz, *_ = lmp.extract_box()
+    # LAMMPS returns the tilt factors in the order xy, yz, xz.
+    boxlo, boxhi, xy, yz, xz, *_ = lmp.extract_box()
     Lx, Ly, Lz = np.array(boxhi) - np.array(boxlo)
 
     cell = np.array(
