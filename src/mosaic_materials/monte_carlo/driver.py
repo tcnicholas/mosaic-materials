@@ -123,6 +123,7 @@ class MCDriver:
 
             # --- propose ---
             move.propose()
+            self.engine.notify_move_proposed(move)
             self.engine.lmp.command("run 1 post no")
 
             # the run above refreshed forces/computes; constraints must not
@@ -182,10 +183,12 @@ class MCDriver:
                 self.state = trial_state
                 if hasattr(move, "accept"):
                     move.accept()
+                self.engine.notify_move_accepted(move)
 
                 spec.record(True)
             else:
                 move.reject()
+                self.engine.notify_move_rejected(move)
                 spec.record(False)
 
             # --- call all callbacks ---

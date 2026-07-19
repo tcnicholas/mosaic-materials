@@ -270,6 +270,33 @@ class MCEngine:
 
         raise KeyError(f"No constraint named {label!r}")
 
+    # --- transactional move notifications ---
+
+    def notify_move_proposed(self, move) -> None:
+        """Let constraints stage trial-move state (e.g. the native RDF
+        histogram delta) before the trial cost is evaluated."""
+
+        for c in self._chi2_constraints:
+            hook = getattr(c, "on_move_proposed", None)
+            if hook is not None:
+                hook(move)
+
+    def notify_move_accepted(self, move) -> None:
+        """Commit constraint state staged for the trial move."""
+
+        for c in self._chi2_constraints:
+            hook = getattr(c, "on_move_accepted", None)
+            if hook is not None:
+                hook(move)
+
+    def notify_move_rejected(self, move) -> None:
+        """Discard constraint state staged for the trial move."""
+
+        for c in self._chi2_constraints:
+            hook = getattr(c, "on_move_rejected", None)
+            if hook is not None:
+                hook(move)
+
     def register_compute(self, cid: str) -> None:
         """Called by a constraint to claim a compute ID."""
 

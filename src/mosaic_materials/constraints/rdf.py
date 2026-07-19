@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import tempfile
 from concurrent.futures import Future
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
 
 from mosaic_materials.constraints.constraint import Constraint
+from mosaic_materials.moves.move import BaseMove, MoveStrategy
+from mosaic_materials.rdf.geometry import min_image_distances
+from mosaic_materials.rdf.incremental import IncrementalRDF, RDFProposal
+from mosaic_materials.rdf.kernels import build_exclusion_csr
 from mosaic_materials.state.state import SimulationState
 
 if TYPE_CHECKING:
@@ -14,7 +20,34 @@ if TYPE_CHECKING:
 
 
 class RDFConstraint(Constraint):
-    """A constraint that calculates the radial distribution function (RDF)."""
+    """A constraint that calculates the partial radial distribution
+    functions g_ab(r).
+
+    Two backends produce the same `state.rdf` object:
+
+    - ``backend="lammps"`` (default): LAMMPS ``compute rdf`` + ``run 1``
+      per evaluation — a full recompute, kept as the parity oracle. Its
+      pair inclusions are whatever the LAMMPS neighbour list applies
+      (``special_bonds`` exclusions included), i.e. inherently the
+      ``lammps_compat`` policy.
+    - ``backend="native"``: the transactional move-local
+      `IncrementalRDF` engine. Native positions and cell are
+      authoritative for the histogram; LAMMPS is synced by stable atom
+      ID and checked against it periodically. Supported state changes
+      are local moves (`BaseMove` subclasses) and isotropic volume moves
+      (``changes_box``, full rebuild); anything else fails loudly.
+
+    Native exclusion policies (a scientific choice, stated explicitly):
+
+    - ``all_physical_pairs`` (default): every distinct pair — a total-
+      scattering PDF must contain intramolecular bonded pairs;
+    - ``lammps_compat``: reproduce LAMMPS's special-bond exclusions
+      (for parity only). `special_weights` are the ``special_bonds``
+      lj/coul factors for the 1-2/1-3/1-4 shells; shells with weight
+      exactly 0.0 are excluded from LAMMPS neighbour lists and hence
+      from ``compute rdf``. The g(r) denominator keeps the full
+      population either way, exactly as LAMMPS does.
+    """
 
     def __init__(
         self,
@@ -23,17 +56,46 @@ class RDFConstraint(Constraint):
         bin_width: float = 0.02,
         weight: float = 1.0,
         cutoff_buffer: float = 1.0,
+        backend: str = "lammps",
+        exclusion_policy: str = "all_physical_pairs",
+        special_weights: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        rebase_interval: int = 100_000,
+        sync_check_interval: int = 10_000,
+        dump_dir: str | Path = ".",
     ):
         super().__init__(weight=weight)
+
+        if backend not in ("lammps", "native"):
+            raise ValueError(
+                f"backend must be 'lammps' or 'native', got {backend!r}"
+            )
+        if exclusion_policy not in ("all_physical_pairs", "lammps_compat"):
+            raise ValueError(
+                "exclusion_policy must be 'all_physical_pairs' or "
+                f"'lammps_compat', got {exclusion_policy!r}"
+            )
+
         self.name = name
         self.r_max = r_max
         self.bin_width = bin_width
         self.cutoff_buffer = cutoff_buffer
+        self.backend = backend
+        self.exclusion_policy = exclusion_policy
+        self.special_weights = special_weights
+        self.rebase_interval = rebase_interval
+        self.sync_check_interval = sync_check_interval
+        self.dump_dir = dump_dir
 
         self._r_values: npt.NDArray[np.floating] | None = None
         self._nbins: int | None = None
         self._arr_width: int | None = None
         self._compute_id: str | None = None
+
+        self._native: IncrementalRDF | None = None
+        self._pending: RDFProposal | None = None
+        self._id_to_index: npt.NDArray[np.int64] | None = None
+
+    # --- install ---
 
     def install(self, engine: MCEngine):
         super().install(engine)
@@ -42,6 +104,12 @@ class RDFConstraint(Constraint):
             "System must be set before installing RDFConstraint."
         )
 
+        if self.backend == "lammps":
+            self._install_lammps(engine)
+        else:
+            self._install_native(engine)
+
+    def _install_lammps(self, engine: MCEngine) -> None:
         r_max = self.r_max or min(engine.system.cell_lengths) / 2
         n_bins = int(np.floor(r_max / self.bin_width)) + 1
 
@@ -70,16 +138,72 @@ class RDFConstraint(Constraint):
             self._compute_id, 0, 2, self._nbins, self._arr_width
         )[:, 0]
 
+    def _install_native(self, engine: MCEngine) -> None:
+        system = engine.system
+
+        ids = np.asarray(engine.lmp.gather_atoms("id"), dtype=np.int64)
+        types = np.asarray(engine.lmp.gather_atoms("type"), dtype=np.int64)
+        positions = np.asarray(
+            engine.lmp.gather_atoms("x"), dtype=np.float64
+        ).reshape(-1, 3)
+        cell = _box_matrix(engine.lmp)
+
+        # one scattering-species ID per atom: LAMMPS types grouped by
+        # element symbol, channels ordered as System.element_pairs.
+        elements = system.elements
+        species_of_type = {
+            t: elements.index(sym) for t, sym in system.atom_types.items()
+        }
+        species = np.array(
+            [species_of_type[int(t)] for t in types], dtype=np.int64
+        )
+
+        self._id_to_index = np.full(int(ids.max()) + 1, -1, dtype=np.int64)
+        self._id_to_index[ids] = np.arange(ids.size)
+
+        exclusions = None
+        if self.exclusion_policy == "lammps_compat":
+            excluded = _special_bond_pairs(
+                engine, ids.size, self._id_to_index, self.special_weights
+            )
+            if excluded.size:
+                exclusions = build_exclusion_csr(ids.size, excluded)
+
+        r_max = self.r_max or min(system.cell_lengths) / 2
+        n_bins = int(np.floor(r_max / self.bin_width)) + 1
+
+        self._native = IncrementalRDF(
+            positions,
+            cell,
+            species,
+            r_max=r_max,
+            n_bins=n_bins,
+            n_species=len(elements),
+            exclusions=exclusions,
+            dump_dir=self.dump_dir,
+        )
+
+        self.r_max = r_max
+        self._nbins = n_bins
+        self._r_values = self._native.r_values
+
+    # --- evaluation ---
+
     def compute(self, state: SimulationState) -> float:
         """
-        Extract the RDF from LAMMPS and cache it in state.rdf. For now we do not
-        support turning the RDF into a cost, so this returns 0.0.
+        Compute the partial RDFs and cache them in state.rdf. For now we
+        do not support turning the RDF into a cost, so this returns 0.0.
         """
 
         assert self.installed and self.engine is not None, (
             f"RDFConstraint `{self.name}` must be installed before computing."
         )
 
+        if self.backend == "lammps":
+            return self._compute_lammps(state)
+        return self._compute_native(state)
+
+    def _compute_lammps(self, state: SimulationState) -> float:
         if self.engine._needs_compute:
             self.engine.lmp.command("run 1")
 
@@ -106,11 +230,137 @@ class RDFConstraint(Constraint):
 
         return 0.0
 
+    def _compute_native(self, state: SimulationState) -> float:
+        native = self._native
+
+        if self._pending is not None:
+            # trial evaluation: derive fresh from H + dH, never from a
+            # persisted floating-point cache.
+            rdf = native.g_of_r(
+                self._pending.trial_h, self._pending.trial_volume
+            )
+        else:
+            rdf = native.g_of_r()
+
+        state.rs = self._r_values
+        state.rdf = state.rdf or {}
+        state.rdf[self.label()] = rdf
+
+        return 0.0
+
+    # --- transactional move hooks (called by the driver/engine) ---
+
+    def on_move_proposed(self, move: MoveStrategy) -> None:
+        """Stage the histogram delta for a proposed move. The running
+        state is untouched until `on_move_accepted`."""
+
+        if self.backend != "native":
+            return
+
+        if self._pending is not None:
+            raise RuntimeError(
+                "a previous trial move was never accepted or rejected; "
+                "the transactional contract is broken"
+            )
+
+        if getattr(move, "changes_box", False):
+            # isotropic volume move: full rebuild from the LAMMPS state
+            # the move just wrote (isotropy and r_max validity are
+            # enforced inside propose_cell; anything else raises).
+            cell = _box_matrix(self.engine.lmp)
+            positions = np.asarray(
+                self.engine.lmp.gather_atoms("x"), dtype=np.float64
+            ).reshape(-1, 3)
+            self._pending = self._native.propose_cell(cell, positions)
+        elif isinstance(move, BaseMove):
+            indices = self._id_to_index[np.asarray(move.atom_ids)]
+            if np.any(indices < 0):
+                raise RuntimeError(
+                    "move references atom IDs unknown to the native RDF "
+                    "state; population changes are not supported in V1"
+                )
+            self._pending = self._native.propose_move(indices, move.pos_new)
+        else:
+            raise NotImplementedError(
+                f"move type {type(move).__name__} has no native-RDF "
+                "update path; V1 supports local BaseMove subclasses and "
+                "isotropic volume moves only"
+            )
+
+    def on_move_accepted(self, move: MoveStrategy) -> None:
+        if self.backend != "native":
+            return
+        if self._pending is None:
+            raise RuntimeError("accept without a staged trial move")
+
+        self._native.commit(self._pending)
+        self._pending = None
+
+        n_accepted = self._native.accepted_moves
+        if (
+            self.rebase_interval
+            and n_accepted
+            and n_accepted % self.rebase_interval == 0
+        ):
+            self._native.rebase()
+        if self.sync_check_interval:
+            total = n_accepted + self._native.cell_rebuilds
+            if total and total % self.sync_check_interval == 0:
+                self.check_lammps_sync()
+
+    def on_move_rejected(self, move: MoveStrategy) -> None:
+        if self.backend != "native":
+            return
+        if self._pending is None:
+            raise RuntimeError("reject without a staged trial move")
+        self._native.discard(self._pending)
+        self._pending = None
+
+    # --- LAMMPS consistency ---
+
+    def check_lammps_sync(self, tol: float = 1e-7) -> None:
+        """Gather-and-compare: rebuilding H from native positions cannot
+        detect divergence from LAMMPS, so compare the two states
+        explicitly (by stable atom ID, minimum-image — LAMMPS may
+        legitimately rewrap atoms across periodic faces)."""
+
+        assert self.backend == "native"
+
+        cell = _box_matrix(self.engine.lmp)
+        if not np.allclose(cell, self._native.cell, atol=1e-9):
+            raise RuntimeError(
+                "native cell and LAMMPS box have diverged:\n"
+                f"native:\n{self._native.cell}\nLAMMPS:\n{cell}"
+            )
+
+        ids = np.asarray(self.engine.lmp.gather_atoms("id"), dtype=np.int64)
+        pos = np.asarray(
+            self.engine.lmp.gather_atoms("x"), dtype=np.float64
+        ).reshape(-1, 3)
+        indices = self._id_to_index[ids]
+        if np.any(indices < 0):
+            raise RuntimeError(
+                "LAMMPS contains atom IDs unknown to the native RDF state"
+            )
+
+        dev = min_image_distances(
+            pos - self._native.positions[indices], self._native.cell
+        )
+        if dev.max() > tol:
+            worst = int(np.argmax(dev))
+            raise RuntimeError(
+                "native and LAMMPS positions have diverged: atom ID "
+                f"{int(ids[worst])} differs by {dev[worst]:.3e} Å "
+                f"(tolerance {tol:.1e})"
+            )
+
+    # --- misc ---
+
     def label(self) -> str:
         return self.name
 
     def teardown(self) -> None:
-        """Remove the RDF compute from LAMMPS."""
+        """Remove the RDF compute from LAMMPS / drop native state."""
 
         if self.engine is None:
             return
@@ -119,3 +369,120 @@ class RDFConstraint(Constraint):
             self.engine.lmp.command(f"uncompute {self._compute_id}")
             self.engine.unregister_compute(self._compute_id)
             self._compute_id = None
+
+        self._native = None
+        self._pending = None
+
+
+# === native-backend helpers ===
+
+
+def _box_matrix(lmp) -> npt.NDArray[np.float64]:
+    """The LAMMPS box as a row-vector cell matrix, in the LAMMPS frame
+    (the same frame as ``gather_atoms('x')``). LAMMPS returns the tilt
+    factors in the order xy, yz, xz."""
+
+    boxlo, boxhi, xy, yz, xz, *_ = lmp.extract_box()
+    lx, ly, lz = np.asarray(boxhi) - np.asarray(boxlo)
+    return np.array(
+        [
+            [lx, 0.0, 0.0],
+            [xy, ly, 0.0],
+            [xz, yz, lz],
+        ]
+    )
+
+
+def _gather_bond_id_pairs(engine: MCEngine) -> npt.NDArray[np.int64]:
+    """Bond topology as an (n_bonds, 2) array of atom IDs.
+
+    pylammpsmpi exposes no bond gather, so round-trip through
+    ``write_data`` and parse the Bonds section (topology is frozen in
+    V1, so this runs once at install)."""
+
+    n_bonds = int(engine.lmp.extract_global("nbonds"))
+    if n_bonds == 0:
+        return np.empty((0, 2), dtype=np.int64)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "topology.data"
+        engine.lmp.command(f"write_data {path}")
+        lines = path.read_text().splitlines()
+
+    try:
+        start = next(
+            i for i, line in enumerate(lines) if line.strip() == "Bonds"
+        )
+    except StopIteration as err:
+        raise RuntimeError(
+            f"LAMMPS reports {n_bonds} bonds but write_data produced no "
+            "Bonds section"
+        ) from err
+
+    pairs = np.empty((n_bonds, 2), dtype=np.int64)
+    row = 0
+    for line in lines[start + 1 :]:
+        stripped = line.split("#")[0].strip()
+        if not stripped:
+            if row:
+                break
+            continue
+        fields = stripped.split()
+        pairs[row] = (int(fields[2]), int(fields[3]))
+        row += 1
+        if row == n_bonds:
+            break
+
+    if row != n_bonds:
+        raise RuntimeError(
+            f"expected {n_bonds} bonds in write_data output, parsed {row}"
+        )
+    return pairs
+
+
+def _special_bond_pairs(
+    engine: MCEngine,
+    n_atoms: int,
+    id_to_index: npt.NDArray[np.int64],
+    special_weights: tuple[float, float, float],
+) -> npt.NDArray[np.int64]:
+    """Index pairs LAMMPS drops from neighbour lists: the 1-2/1-3/1-4
+    shells whose ``special_bonds`` weight is exactly zero."""
+
+    bonds = _gather_bond_id_pairs(engine)
+    if bonds.size == 0:
+        return np.empty((0, 2), dtype=np.int64)
+
+    adjacency: list[set[int]] = [set() for _ in range(n_atoms)]
+    for a, b in id_to_index[bonds]:
+        adjacency[a].add(int(b))
+        adjacency[b].add(int(a))
+
+    one_two = [set(n) for n in adjacency]
+    one_three: list[set[int]] = [set() for _ in range(n_atoms)]
+    one_four: list[set[int]] = [set() for _ in range(n_atoms)]
+
+    for i in range(n_atoms):
+        for j in one_two[i]:
+            one_three[i] |= one_two[j]
+        one_three[i] -= one_two[i]
+        one_three[i].discard(i)
+
+    for i in range(n_atoms):
+        for j in one_three[i]:
+            one_four[i] |= one_two[j]
+        one_four[i] -= one_two[i] | one_three[i]
+        one_four[i].discard(i)
+
+    shells = (one_two, one_three, one_four)
+    excluded: set[tuple[int, int]] = set()
+    for weight, shell in zip(special_weights, shells):
+        if weight != 0.0:
+            continue
+        for i, partners in enumerate(shell):
+            for j in partners:
+                excluded.add((i, j) if i < j else (j, i))
+
+    if not excluded:
+        return np.empty((0, 2), dtype=np.int64)
+    return np.array(sorted(excluded), dtype=np.int64)

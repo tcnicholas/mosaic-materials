@@ -96,7 +96,7 @@ def _is_excluded(excl_indices, lo, hi, j) -> bool:
     return False
 
 
-@njit(parallel=True, cache=True)
+@njit(parallel=True)
 def direct_histogram(
     pos,
     species,
@@ -141,7 +141,7 @@ def direct_histogram(
     return hist.sum(axis=0)
 
 
-@njit(parallel=True, cache=True)
+@njit(parallel=True)
 def delta_histogram(
     pos,
     moved,
