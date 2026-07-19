@@ -44,14 +44,25 @@ class BaseMove(MoveStrategy):
         self.atom_ids = np.asarray(atom_ids, dtype=int)
         self.rng = rng or np.random.default_rng()
 
-        # --- gather the “old” coords + image flags once ---
-        self.pos_old: np.ndarray = self.lmp.gather_atoms(
-            "x", ids=self.atom_ids
-        )  # shape (n,3)
+        # --- the “old” coords + image flags, once per move ---
+        # under the native RDF backend the committed state is held
+        # natively and is bit-identical to what LAMMPS would return
+        # (moves scatter box-wrapped coordinates, which LAMMPS never
+        # rewraps), so skip the two gather round-trips; the periodic
+        # gather-and-compare sync check polices the equivalence.
+        provider = getattr(engine, "_native_state_provider", None)
+        if provider is not None:
+            self.pos_old, self.img_old = provider.positions_images(
+                self.atom_ids
+            )
+        else:
+            self.pos_old: np.ndarray = self.lmp.gather_atoms(
+                "x", ids=self.atom_ids
+            )  # shape (n,3)
 
-        self.img_old: np.ndarray = self.lmp.gather_atoms(
-            "image", ids=self.atom_ids
-        )  # shape (n,3)
+            self.img_old: np.ndarray = self.lmp.gather_atoms(
+                "image", ids=self.atom_ids
+            )  # shape (n,3)
 
         # --- initialize the “new” to a copy of the old ---
         self.pos_new = self.pos_old.copy()

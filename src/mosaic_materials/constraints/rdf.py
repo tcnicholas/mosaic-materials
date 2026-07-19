@@ -162,6 +162,9 @@ class RDFConstraint(Constraint):
         positions = np.asarray(
             engine.lmp.gather_atoms("x"), dtype=np.float64
         ).reshape(-1, 3)
+        images = np.asarray(
+            engine.lmp.gather_atoms("image"), dtype=np.int64
+        ).reshape(-1, 3)
         cell = _box_matrix(engine.lmp)
 
         # one scattering-species ID per atom: LAMMPS types grouped by
@@ -206,6 +209,36 @@ class RDFConstraint(Constraint):
         self.r_max = r_max
         self._nbins = n_bins
         self._r_values = self._native.r_values
+
+        # native state additionally tracks image flags so it can serve
+        # moves their old (pos, img) without a LAMMPS round-trip; the
+        # min-image histogram itself never needs them.
+        self._native_images = images
+        self._pending_cell_images: npt.NDArray[np.int64] | None = None
+        engine._native_state_provider = self
+
+    # --- native accepted-state provider (positions + images by atom ID) ---
+
+    def positions_images(
+        self, atom_ids: npt.NDArray[np.integer]
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.int64]]:
+        """Committed positions and image flags for `atom_ids`, as copies.
+
+        Bit-identical to gathering from LAMMPS: moves always scatter
+        coordinates wrapped into the box, so LAMMPS never rewraps them
+        between commits, and the volume path re-gathers after LAMMPS-side
+        remaps. The periodic gather-and-compare sync check polices this.
+        """
+
+        indices = self._id_to_index[np.asarray(atom_ids)]
+        if np.any(indices < 0):
+            raise RuntimeError(
+                "move references atom IDs unknown to the native state"
+            )
+        return (
+            self._native.positions[indices],
+            self._native_images[indices],
+        )
 
     # --- evaluation ---
 
@@ -291,6 +324,11 @@ class RDFConstraint(Constraint):
             positions = np.asarray(
                 self.engine.lmp.gather_atoms("x"), dtype=np.float64
             ).reshape(-1, 3)
+            # LAMMPS remapped/rescaled coordinates itself, so image
+            # flags must be re-gathered too; staged until acceptance.
+            self._pending_cell_images = np.asarray(
+                self.engine.lmp.gather_atoms("image"), dtype=np.int64
+            ).reshape(-1, 3)
             self._pending = self._native.propose_cell(cell, positions)
         elif isinstance(move, BaseMove):
             indices = self._id_to_index[np.asarray(move.atom_ids)]
@@ -313,8 +351,15 @@ class RDFConstraint(Constraint):
         if self._pending is None:
             raise RuntimeError("accept without a staged trial move")
 
-        self._native.commit(self._pending)
+        pending = self._pending
+        self._native.commit(pending)
+        if pending.new_cell is not None:
+            self._native_images = self._pending_cell_images
+        else:
+            indices = self._id_to_index[np.asarray(move.atom_ids)]
+            self._native_images[indices] = move.img_new
         self._pending = None
+        self._pending_cell_images = None
 
         n_accepted = self._native.accepted_moves
         if (
@@ -335,6 +380,7 @@ class RDFConstraint(Constraint):
             raise RuntimeError("reject without a staged trial move")
         self._native.discard(self._pending)
         self._pending = None
+        self._pending_cell_images = None
 
     # --- LAMMPS consistency ---
 
@@ -390,6 +436,8 @@ class RDFConstraint(Constraint):
             self.engine.unregister_compute(self._compute_id)
             self._compute_id = None
 
+        if getattr(self.engine, "_native_state_provider", None) is self:
+            self.engine._native_state_provider = None
         self._native = None
         self._pending = None
 

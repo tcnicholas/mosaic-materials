@@ -446,6 +446,93 @@ def test_lammps_default_r_max_warns_on_triclinic():
         engine.add_constraint(RDFConstraint(name="c_lmp", backend="lammps"))
 
 
+# --- native accepted-state provider (phase 1b) ---
+
+
+def test_moves_source_old_state_from_native_provider():
+    """Under the native backend BaseMove takes (pos_old, img_old) from
+    native state with no gather; the values must equal direct LAMMPS
+    gathers bit-for-bit through accept, reject, and volume-move
+    transitions."""
+
+    atoms = random_atoms(seed=13, n=30, mol_size=3)
+    with make_engine(atoms, seed=3) as engine:
+        nat_c = RDFConstraint(name="c_nat", r_max=4.0, backend="native")
+        engine.add_constraint(nat_c)
+        assert engine._native_state_provider is nat_c
+
+        def assert_provider_matches_lammps(atom_ids):
+            pos, img = nat_c.positions_images(np.asarray(atom_ids))
+            pos_l = engine.lmp.gather_atoms("x", ids=np.asarray(atom_ids))
+            img_l = engine.lmp.gather_atoms("image", ids=np.asarray(atom_ids))
+            np.testing.assert_array_equal(pos, pos_l)
+            np.testing.assert_array_equal(img, img_l)
+
+        rng = engine.rng
+        ids = engine.system.pick_random_molecule(rng)[1]
+        assert_provider_matches_lammps(ids)
+
+        # accepted local move
+        move = TranslateMove(engine, ids, max_disp=1.0, rng=rng)
+        move.propose()
+        engine.notify_move_proposed(move)
+        move.accept()
+        engine.notify_move_accepted(move)
+        assert_provider_matches_lammps(ids)
+
+        # rejected local move
+        move = TranslateMove(engine, ids, max_disp=1.0, rng=rng)
+        move.propose()
+        engine.notify_move_proposed(move)
+        move.reject()
+        engine.notify_move_rejected(move)
+        assert_provider_matches_lammps(ids)
+
+        # accepted volume move (LAMMPS-side remap; images re-gathered)
+        vmove = VolumeMove(engine, max_dlnv=0.02, rng=np.random.default_rng(2))
+        vmove.propose()
+        engine.notify_move_proposed(vmove)
+        vmove.accept()
+        engine.notify_move_accepted(vmove)
+        assert_provider_matches_lammps(engine.system.all_atom_ids)
+
+        # and a move constructed now uses the provider (no gathers).
+        calls = {"gather": 0}
+        orig = engine.lmp.gather_atoms
+
+        def counting(*a, **kw):
+            calls["gather"] += 1
+            return orig(*a, **kw)
+
+        engine.lmp.gather_atoms = counting
+        move = TranslateMove(engine, ids, max_disp=0.5, rng=rng)
+        assert calls["gather"] == 0
+        np.testing.assert_array_equal(
+            move.pos_old, nat_c.positions_images(ids)[0]
+        )
+        engine.lmp.gather_atoms = orig
+
+
+def test_lammps_backend_moves_still_gather():
+    atoms = random_atoms(seed=14, n=20)
+    with make_engine(atoms) as engine:
+        engine.add_constraint(
+            RDFConstraint(name="c_lmp", r_max=4.0, backend="lammps")
+        )
+        assert engine._native_state_provider is None
+        calls = {"gather": 0}
+        orig = engine.lmp.gather_atoms
+
+        def counting(*a, **kw):
+            calls["gather"] += 1
+            return orig(*a, **kw)
+
+        engine.lmp.gather_atoms = counting
+        TranslateMove(engine, [1, 2], max_disp=0.5, rng=engine.rng)
+        assert calls["gather"] == 2  # x + image, as before
+        engine.lmp.gather_atoms = orig
+
+
 # --- System.volume caching ---
 
 

@@ -67,6 +67,10 @@ class MCEngine:
         self.system = None
         self._needs_compute = True
 
+        # set by a native-backend RDF constraint at install: serves moves
+        # their committed (positions, images) without a LAMMPS gather.
+        self._native_state_provider = None
+
     # --- properties for units / boundary / atom style ---
 
     @property
