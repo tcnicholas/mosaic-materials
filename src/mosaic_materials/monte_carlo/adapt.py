@@ -34,6 +34,12 @@ class MoveSpec:
     min_values: dict[str, float] = field(default_factory=dict)
     max_values: dict[str, float] = field(default_factory=dict)
 
+    # relative selection weight (probability of picking this move type is
+    # weight / sum-of-weights). Fixed for the whole chain: adapting
+    # move-type probabilities on the fly would break detailed balance,
+    # unlike amplitude tuning, which only perturbs it mildly.
+    weight: float = 1.0
+
     # internal counters/state
     _trial_count: int = field(default=0, init=False)
     _accept_count: int = field(default=0, init=False)
@@ -66,6 +72,11 @@ class MoveSpec:
 
         if self.adjust_mode not in ("all", "alternate"):
             raise ValueError("adjust_mode must be 'all' or 'alternate'")
+
+        if not (np.isfinite(self.weight) and self.weight > 0.0):
+            raise ValueError(
+                f"weight must be positive and finite, got {self.weight}"
+            )
 
     def instantiate(self, engine, rng: np.random.Generator) -> MoveStrategy:
         atom_ids = self.selector(engine.system, rng)

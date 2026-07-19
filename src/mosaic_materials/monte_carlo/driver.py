@@ -47,6 +47,16 @@ class MCDriver:
         # --- available moves ---
         self.move_specs = list(move_specs)
 
+        # move-type selection probabilities, fixed for the whole chain.
+        weights = np.array([s.weight for s in self.move_specs], dtype=float)
+        if np.all(weights == weights[0]):
+            # uniform weights: keep the legacy selection call, which
+            # consumes the RNG stream identically to runs recorded before
+            # weights existed — seeded runs stay bit-reproducible.
+            self._move_probs: np.ndarray | None = None
+        else:
+            self._move_probs = weights / weights.sum()
+
         # --- schedules ---
         self.temperature_schedule = temperature_schedule
         self.pressure_schedule = pressure_schedule
@@ -86,6 +96,15 @@ class MCDriver:
             total += val
         return total
 
+    def _pick_move_spec(self) -> MoveSpec:
+        """Select the next move type (probability proportional to each
+        spec's `weight`; uniform default keeps the legacy RNG stream)."""
+
+        if self._move_probs is None:
+            return self.rng.choice(self.move_specs)
+        i = int(self.rng.choice(len(self.move_specs), p=self._move_probs))
+        return self.move_specs[i]
+
     def _update_thermo_controls(self, step: int) -> None:
         """Update temperature and pressure based on the current step."""
 
@@ -113,7 +132,7 @@ class MCDriver:
             self._update_thermo_controls(step + start)
 
             # --- pick & instantiate a move ---
-            spec: MoveSpec = self.rng.choice(self.move_specs)
+            spec: MoveSpec = self._pick_move_spec()
             move = spec.instantiate(self.engine, self.rng)
 
             # --- snapshot old MC stats ---
