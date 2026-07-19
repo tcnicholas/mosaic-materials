@@ -71,6 +71,90 @@ def test_invalid_weight_raises(bad):
 # --- driver selection ---
 
 
+class _TunableMove:
+    tuning_param = "amp"
+
+
+def _tunable_spec(name, amp=0.1, interval=5):
+    return MoveSpec(
+        name=name,
+        move_class=_TunableMove,
+        selector=lambda system, rng: [1],
+        kwargs={"amp": amp},
+        interval=interval,
+    )
+
+
+# --- burn-in horizon (review-response 01-B) ---
+
+
+def test_tune_until_required_for_tunable_specs():
+    with pytest.raises(ValueError, match="tune_until"):
+        MCDriver(
+            _FakeEngine(), [_tunable_spec("a")], ConstantSchedule(300.0)
+        )
+
+
+def test_tune_until_not_required_without_tunable_specs():
+    _driver([_spec("a")])  # kwargs={} -> nothing to tune
+
+
+def test_amplitudes_adjust_before_horizon_and_freeze_after(caplog):
+    spec = _tunable_spec("a", amp=0.1, interval=5)
+    driver = MCDriver(
+        _FakeEngine(), [spec], ConstantSchedule(300.0), tune_until=100
+    )
+
+    # before the horizon: tuning as today.
+    for _ in range(5):
+        spec.record(True)
+    tuned = spec.kwargs["amp"]
+    assert tuned != 0.1
+
+    # crossing the horizon freezes once, logs step + frozen values.
+    with caplog.at_level("INFO", logger="mosaic.mc.tuning"):
+        driver._maybe_freeze_tuning(100)
+        assert not spec.frozen
+        driver._maybe_freeze_tuning(101)
+        assert spec.frozen
+        driver._maybe_freeze_tuning(102)  # idempotent, no second log
+    freeze_logs = [r for r in caplog.records if "frozen" in r.message]
+    assert len(freeze_logs) == 1
+    assert driver.tuning_frozen_at == 101
+    assert driver.tuning_frozen_values == {"a": {"amp": tuned}}
+
+    # after: amplitudes are bit-frozen through any outcome pattern.
+    for accepted in (True, True, False, True, False) * 4:
+        spec.record(accepted)
+    assert spec.kwargs["amp"] == tuned
+
+
+def test_tune_forever_is_legacy_perpetual_adaptation():
+    spec = _tunable_spec("a", interval=5)
+    driver = MCDriver(
+        _FakeEngine(), [spec], ConstantSchedule(300.0),
+        tune_until="forever",
+    )
+    driver._maybe_freeze_tuning(10**9)
+    assert not spec.frozen
+    for _ in range(5):
+        spec.record(True)
+    assert spec.kwargs["amp"] != 0.1  # still adapting
+
+
+def test_prefrozen_restart_state_stays_frozen():
+    spec = _tunable_spec("a")
+    spec.frozen = True  # as restored from a chunk's moves_state.json
+    driver = MCDriver(
+        _FakeEngine(), [spec], ConstantSchedule(300.0), tune_until=100
+    )
+    assert driver._tuning_frozen
+    amp = spec.kwargs["amp"]
+    for _ in range(10):
+        spec.record(True)
+    assert spec.kwargs["amp"] == amp
+
+
 def test_uniform_weights_keep_legacy_rng_stream():
     specs = [_spec("a"), _spec("b"), _spec("c")]
     driver = _driver(specs, seed=7)

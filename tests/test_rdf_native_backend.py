@@ -354,6 +354,7 @@ def test_driver_mixed_run_incremental_equals_direct(tmp_path):
             specs,
             temperature_schedule=ConstantSchedule(300.0),
             pressure_schedule=ConstantSchedule(0.0),
+            tune_until="forever",  # legacy adaptation (01-B)
         )
         for _ in driver.run(60):
             pass
@@ -625,6 +626,7 @@ def test_driver_run_with_lazy_sync_stays_consistent(tmp_path):
             specs,
             temperature_schedule=ConstantSchedule(300.0),
             pressure_schedule=ConstantSchedule(0.0),
+            tune_until="forever",  # legacy adaptation (01-B)
         )
         for _ in driver.run(50):
             pass

@@ -45,6 +45,11 @@ class MoveSpec:
     _accept_count: int = field(default=0, init=False)
     _alt_index: int = field(default=0, init=False)   # for alternate mode
 
+    # set by the driver at the burn-in horizon: a frozen spec records
+    # outcomes but never adjusts its amplitudes again (a fixed
+    # transition kernel; .plans/review-response/01-correctness-gate.md B).
+    frozen: bool = field(default=False, init=False)
+
     def __post_init__(self):
         if self.tuning_param is None and self.tuning_params is None:
             tp = getattr(self.move_class, "tuning_param", None)
@@ -78,6 +83,14 @@ class MoveSpec:
                 f"weight must be positive and finite, got {self.weight}"
             )
 
+    def freeze(self) -> dict[str, float]:
+        """Freeze proposal amplitudes and return them (for the log)."""
+
+        self.frozen = True
+        return {
+            name: float(self.kwargs[name]) for name in self._param_names
+        }
+
     def instantiate(self, engine, rng: np.random.Generator) -> MoveStrategy:
         atom_ids = self.selector(engine.system, rng)
         return self.move_class(
@@ -102,6 +115,13 @@ class MoveSpec:
             self._accept_count += 1
 
         if self._trial_count < self.interval:
+            return
+
+        if self.frozen:
+            # outcome counting continues (harmless, useful telemetry);
+            # amplitudes are bit-frozen after the burn-in horizon.
+            self._trial_count = 0
+            self._accept_count = 0
             return
 
         observed = self._accept_count / self._trial_count

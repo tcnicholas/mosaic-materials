@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, Literal
 
 import numpy as np
 from ase.units import GPa, kB
@@ -13,6 +14,8 @@ from mosaic_materials.monte_carlo.schedules import Schedule
 from mosaic_materials.state.state import SimulationState
 
 MIN_TEMPERATURE: Final[float] = 1e-9  # K
+
+_TUNING_LOG = logging.getLogger("mosaic.mc.tuning")
 
 
 class MCDriver:
@@ -33,7 +36,22 @@ class MCDriver:
         temperature_schedule: Schedule,
         pressure_schedule: Schedule | None = None,
         callbacks: Sequence[DriverCallback] = (),
+        tune_until: int | Literal["forever"] | None = None,
     ):
+        """
+        tune_until
+            Burn-in horizon for proposal-amplitude adaptation, in
+            ABSOLUTE chain steps (comparable across chunked restarts via
+            `run(..., start=...)`). Tuning runs while step <= tune_until;
+            at the first step beyond it the amplitudes freeze bit-exactly
+            and the transition is logged with the frozen values —
+            continued adaptation does not define a fixed transition
+            kernel (.plans/review-response/01-correctness-gate.md, B).
+            "forever" retains the legacy perpetual adaptation for
+            replaying pre-change seeded runs. None (the default) raises
+            if any spec has tuning parameters: the horizon is a sampling
+            decision that must be made explicitly.
+        """
         # --- engine state ---
         if engine.units != "metal":
             raise ValueError(
@@ -61,6 +79,24 @@ class MCDriver:
 
         # --- available moves ---
         self.move_specs = list(move_specs)
+
+        # --- burn-in horizon for amplitude adaptation ---
+        tunable = [s.name for s in self.move_specs if s._param_names]
+        if tune_until is None and tunable:
+            raise ValueError(
+                "tune_until must be set explicitly when move specs have "
+                f"tuning parameters ({tunable}): pass an absolute burn-in "
+                "step count (amplitudes freeze beyond it), or 'forever' "
+                "for the legacy perpetual adaptation "
+                "(.plans/review-response/01-correctness-gate.md, item B)."
+            )
+        if tune_until is not None and tune_until != "forever":
+            tune_until = int(tune_until)
+        self.tune_until = tune_until
+        # a spec may arrive pre-frozen from a restarted chunk's state.
+        self._tuning_frozen = all(s.frozen for s in self.move_specs) if (
+            self.move_specs
+        ) else True
 
         # move-type selection probabilities, fixed for the whole chain.
         weights = np.array([s.weight for s in self.move_specs], dtype=float)
@@ -111,6 +147,22 @@ class MCDriver:
             total += val
         return total
 
+    def _maybe_freeze_tuning(self, absolute_step: int) -> None:
+        """Freeze all specs' amplitudes once the burn-in horizon passes;
+        log the transition step and the frozen values exactly once."""
+
+        if self._tuning_frozen or self.tune_until == "forever":
+            return
+        if self.tune_until is not None and absolute_step > self.tune_until:
+            frozen = {s.name: s.freeze() for s in self.move_specs}
+            self._tuning_frozen = True
+            self.tuning_frozen_at = absolute_step
+            self.tuning_frozen_values = frozen
+            _TUNING_LOG.info(
+                "proposal adaptation frozen at step %d (tune_until=%d): %s",
+                absolute_step, self.tune_until, frozen,
+            )
+
     def _pick_move_spec(self) -> MoveSpec:
         """Select the next move type (probability proportional to each
         spec's `weight`; uniform default keeps the legacy RNG stream)."""
@@ -149,6 +201,9 @@ class MCDriver:
 
             # --- update T & P (if applicable) ---
             self._update_thermo_controls(step + start)
+
+            # --- burn-in horizon (absolute steps; restart-safe) ---
+            self._maybe_freeze_tuning(step + start)
 
             # --- pick & instantiate a move ---
             spec: MoveSpec = self._pick_move_spec()
