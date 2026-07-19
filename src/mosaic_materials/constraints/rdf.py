@@ -63,6 +63,7 @@ class RDFConstraint(Constraint):
         rebase_interval: int = 100_000,
         sync_check_interval: int = 10_000,
         dump_dir: str | Path = ".",
+        unsafe_allow_image_bias: bool = False,
     ):
         super().__init__(weight=weight)
 
@@ -86,6 +87,7 @@ class RDFConstraint(Constraint):
         self.rebase_interval = rebase_interval
         self.sync_check_interval = sync_check_interval
         self.dump_dir = dump_dir
+        self.unsafe_allow_image_bias = unsafe_allow_image_bias
 
         self._r_values: npt.NDArray[np.floating] | None = None
         self._nbins: int | None = None
@@ -116,18 +118,23 @@ class RDFConstraint(Constraint):
 
         # the historical half-min-edge default overshoots the safe cutoff
         # on any tilted cell; compute rdf will not complain, it will just
-        # silently include biased periodic-image distances.
+        # silently include biased periodic-image distances. A parity
+        # ORACLE must not knowingly evaluate a biased target: hard-fail
+        # by default (review-response 01-D); the named escape hatch
+        # reproduces the historical warn-and-proceed behaviour.
         limit = max_valid_r(np.asarray(engine.system.cell))
         if r_max > limit + 1e-9:
-            warnings.warn(
+            message = (
                 f"RDF r_max={r_max:.4f} Å exceeds half the shortest "
                 f"nonzero lattice translation ({limit:.4f} Å); on this "
-                "triclinic cell LAMMPS compute rdf will silently include "
-                "image-biased distances. Set r_max explicitly (the native "
-                "backend refuses this configuration outright).",
-                UserWarning,
-                stacklevel=2,
+                "cell LAMMPS compute rdf would silently include "
+                "image-biased distances. Set r_max <= the limit, or pass "
+                "unsafe_allow_image_bias=True to reproduce the historical "
+                "warn-and-proceed behaviour."
             )
+            if not self.unsafe_allow_image_bias:
+                raise ValueError(message)
+            warnings.warn(message, UserWarning, stacklevel=2)
 
         pair_str = " ".join(
             f"{a} {b}" for a, b in engine.system.element_pair_patterns

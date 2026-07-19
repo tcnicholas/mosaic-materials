@@ -433,18 +433,31 @@ def test_native_default_r_max_is_safe_on_triclinic():
         assert native.r_max < min(engine.system.cell_lengths) / 2
 
 
-def test_lammps_default_r_max_warns_on_triclinic():
-    """The lammps backend keeps its historical half-min-edge default,
-    which is silently image-biased on triclinic cells — it must at
-    least say so."""
+def test_lammps_oracle_refuses_image_biased_r_max():
+    """A parity oracle must not knowingly evaluate an image-biased
+    target: the historical half-min-edge default now hard-fails on a
+    cell whose shortest lattice translation undercuts it (01-D); the
+    named escape hatch reproduces the old warn-and-proceed behaviour."""
 
     cell = np.array([[11.0, 0, 0], [9.0, 6.0, 0], [2.0, 4.0, 12.0]])
+    atoms = random_atoms(seed=11, cell=cell)
+    with make_engine(atoms) as engine:
+        with pytest.raises(ValueError, match="image-biased"):
+            engine.add_constraint(
+                RDFConstraint(name="c_lmp", backend="lammps")
+            )
+
     atoms = random_atoms(seed=11, cell=cell)
     with (
         make_engine(atoms) as engine,
         pytest.warns(UserWarning, match="image-biased"),
     ):
-        engine.add_constraint(RDFConstraint(name="c_lmp", backend="lammps"))
+        engine.add_constraint(
+            RDFConstraint(
+                name="c_lmp", backend="lammps",
+                unsafe_allow_image_bias=True,
+            )
+        )
 
 
 # --- native accepted-state provider (phase 1b) ---
