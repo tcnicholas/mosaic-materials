@@ -124,6 +124,28 @@ def _min_image_r2(
     bit-identically.
     """
 
+    if imgs.shape[0] == 1:
+        # orthorhombic specialisation: a single-row shell is emitted
+        # only for diagonal reduced cells (image_shell_vectors), where
+        # the off-diagonal terms of the generic path multiply exact
+        # zeros. Dropping them is bit-identical: a +-0.0 difference in
+        # the products washes out through the rint subtraction, and the
+        # zero image vector adds nothing. Proven by the ortho-vs-generic
+        # equality gate in the test suite.
+        s0 = d0 * invh[0, 0]
+        s1 = d1 * invh[1, 1]
+        s2 = d2 * invh[2, 2]
+
+        s0 -= np.rint(s0)
+        s1 -= np.rint(s1)
+        s2 -= np.rint(s2)
+
+        c0 = s0 * h[0, 0]
+        c1 = s1 * h[1, 1]
+        c2 = s2 * h[2, 2]
+
+        return c0 * c0 + c1 * c1 + c2 * c2
+
     s0 = d0 * invh[0, 0] + d1 * invh[1, 0] + d2 * invh[2, 0]
     s1 = d0 * invh[0, 1] + d1 * invh[1, 1] + d2 * invh[2, 1]
     s2 = d0 * invh[0, 2] + d1 * invh[1, 2] + d2 * invh[2, 2]

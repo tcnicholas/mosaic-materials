@@ -96,6 +96,46 @@ def _is_excluded(excl_indices, lo, hi, j) -> bool:
     return False
 
 
+@njit(inline="always", cache=True)
+def _hist_row(
+    pos,
+    i,
+    species,
+    chan_map,
+    h,
+    invh,
+    imgs,
+    inv_dr,
+    n_bins,
+    excl_indptr,
+    excl_indices,
+    hist_t,
+):
+    """Accumulate row i's upper-triangle pairs into a thread-local slab."""
+
+    n = pos.shape[0]
+    xi0 = pos[i, 0]
+    xi1 = pos[i, 1]
+    xi2 = pos[i, 2]
+    si = species[i]
+    e0 = excl_indptr[i]
+    e1 = excl_indptr[i + 1]
+    for j in range(i + 1, n):
+        if e1 > e0 and _is_excluded(excl_indices, e0, e1, j):
+            continue
+        r2 = _min_image_r2(
+            pos[j, 0] - xi0,
+            pos[j, 1] - xi1,
+            pos[j, 2] - xi2,
+            h,
+            invh,
+            imgs,
+        )
+        k = int(np.sqrt(r2) * inv_dr)
+        if k < n_bins:
+            hist_t[chan_map[si, species[j]], k] += 1
+
+
 @njit(parallel=True)
 def direct_histogram(
     pos,
@@ -110,33 +150,28 @@ def direct_histogram(
     excl_indptr,
     excl_indices,
 ):
-    """Full O(N^2) histogram of all unordered pairs i < j."""
+    """Full O(N^2) histogram of all unordered pairs i < j.
+
+    Balanced pair-block scheduling: row k (n-1-k inner iterations) is
+    paired with row n-1-k (k iterations), so each of the ceil(n/2)
+    prange iterations does ~n-1 units of work — no triangular tail on
+    the static thread partition. Integer accumulation makes the
+    reduction order-independent, so the histogram is exactly that of
+    the naive triangle.
+    """
 
     n = pos.shape[0]
     hist = np.zeros((get_num_threads(), n_chan, n_bins), dtype=np.int64)
 
-    for i in prange(n - 1):
+    half = (n + 1) // 2
+    for b in prange(half):
         t = get_thread_id()
-        xi0 = pos[i, 0]
-        xi1 = pos[i, 1]
-        xi2 = pos[i, 2]
-        si = species[i]
-        e0 = excl_indptr[i]
-        e1 = excl_indptr[i + 1]
-        for j in range(i + 1, n):
-            if e1 > e0 and _is_excluded(excl_indices, e0, e1, j):
-                continue
-            r2 = _min_image_r2(
-                pos[j, 0] - xi0,
-                pos[j, 1] - xi1,
-                pos[j, 2] - xi2,
-                h,
-                invh,
-                imgs,
-            )
-            k = int(np.sqrt(r2) * inv_dr)
-            if k < n_bins:
-                hist[t, chan_map[si, species[j]], k] += 1
+        _hist_row(pos, b, species, chan_map, h, invh, imgs, inv_dr,
+                  n_bins, excl_indptr, excl_indices, hist[t])
+        partner = n - 1 - b
+        if partner != b:
+            _hist_row(pos, partner, species, chan_map, h, invh, imgs,
+                      inv_dr, n_bins, excl_indptr, excl_indices, hist[t])
 
     return hist.sum(axis=0)
 

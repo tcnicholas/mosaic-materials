@@ -124,6 +124,20 @@ def test_direct_matches_enumeration_reference(cell):
     np.testing.assert_array_equal(got, ref)
 
 
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 9])
+def test_direct_balanced_pairing_small_n(n):
+    """The balanced row-pairing must cover every unordered pair exactly
+    once for odd and even N, including the self-paired middle row."""
+
+    rng = np.random.default_rng(n)
+    cell = np.diag([8.0, 8.0, 8.0])
+    pos = rng.random((n, 3)) @ cell
+    species = np.zeros(n, dtype=np.int64)
+    hist = run_direct(pos, species, cell, 3.9, 39)
+    ref = reference_histogram(pos, species, cell, 3.9, 39)
+    np.testing.assert_array_equal(hist, ref)
+
+
 def test_direct_pair_count_conservation():
     pos, species, cell = random_system(seed=1, n=40, n_species=2)
     # r_max at the geometric limit: every pair lands in some bin.

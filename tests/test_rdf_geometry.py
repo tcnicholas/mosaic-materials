@@ -124,6 +124,42 @@ def test_min_image_matches_enumeration(kind, cell):
     assert np.allclose(got, ref, rtol=0.0, atol=1e-9), kind
 
 
+def test_ortho_specialisation_bitwise_equals_generic_path():
+    """The diagonal fast path inside _min_image_r2 must be bit-identical
+    to the generic 3x3 path on the same cell: force the generic branch
+    by handing it the full 27-image shell of the diagonal cell."""
+
+    from mosaic_materials.rdf.geometry import _min_image_batch
+
+    cell = np.diag([10.0, 13.0, 17.0])
+    invcell = np.linalg.inv(cell)
+    imgs_fast = image_shell_vectors(cell)  # single zero row -> fast path
+    assert imgs_fast.shape == (1, 3)
+    rng27 = np.arange(-1, 2)
+    ns = np.array(np.meshgrid(rng27, rng27, rng27)).T.reshape(-1, 3)
+    imgs_generic = (ns @ cell).astype(np.float64)  # 27 rows -> generic
+
+    rng = np.random.default_rng(7)
+    deltas = rng.uniform(-40.0, 40.0, size=(500, 3))
+    # boundary probes: half-edges and their ulp neighbours, plus exact
+    # zeros and negative-zero components.
+    probes = []
+    for frac in (0.5, -0.5, 1.0, 1.5):
+        base = frac * np.diag(cell)
+        probes += [base, np.nextafter(base, -np.inf),
+                   np.nextafter(base, np.inf)]
+    probes += [np.array([0.0, -0.0, 5.0]), np.array([-0.0, -0.0, -0.0])]
+    deltas = np.vstack([deltas, probes])
+
+    out_fast = np.empty(len(deltas))
+    out_generic = np.empty(len(deltas))
+    d = np.ascontiguousarray(deltas, dtype=np.float64)
+    _min_image_batch(d, cell, invcell, imgs_fast, out_fast)
+    _min_image_batch(d, cell, invcell, imgs_generic, out_generic)
+    # bitwise, not approx: the specialisation must not change a single ulp.
+    np.testing.assert_array_equal(out_fast, out_generic)
+
+
 def test_min_image_orthorhombic_matches_enumeration():
     cell = np.diag([10.0, 14.0, 17.0])
     rng = np.random.default_rng(4)
