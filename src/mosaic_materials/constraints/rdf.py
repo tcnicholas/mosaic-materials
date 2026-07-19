@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import warnings
 from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,7 +11,7 @@ import numpy.typing as npt
 
 from mosaic_materials.constraints.constraint import Constraint
 from mosaic_materials.moves.move import BaseMove, MoveStrategy
-from mosaic_materials.rdf.geometry import min_image_distances
+from mosaic_materials.rdf.geometry import max_valid_r, min_image_distances
 from mosaic_materials.rdf.incremental import IncrementalRDF, RDFProposal
 from mosaic_materials.rdf.kernels import build_exclusion_csr
 from mosaic_materials.state.state import SimulationState
@@ -113,6 +114,21 @@ class RDFConstraint(Constraint):
         r_max = self.r_max or min(engine.system.cell_lengths) / 2
         n_bins = int(np.floor(r_max / self.bin_width)) + 1
 
+        # the historical half-min-edge default overshoots the safe cutoff
+        # on any tilted cell; compute rdf will not complain, it will just
+        # silently include biased periodic-image distances.
+        limit = max_valid_r(np.asarray(engine.system.cell))
+        if r_max > limit + 1e-9:
+            warnings.warn(
+                f"RDF r_max={r_max:.4f} Å exceeds half the shortest "
+                f"nonzero lattice translation ({limit:.4f} Å); on this "
+                "triclinic cell LAMMPS compute rdf will silently include "
+                "image-biased distances. Set r_max explicitly (the native "
+                "backend refuses this configuration outright).",
+                UserWarning,
+                stacklevel=2,
+            )
+
         pair_str = " ".join(
             f"{a} {b}" for a, b in engine.system.element_pair_patterns
         )
@@ -169,7 +185,11 @@ class RDFConstraint(Constraint):
             if excluded.size:
                 exclusions = build_exclusion_csr(ids.size, excluded)
 
-        r_max = self.r_max or min(system.cell_lengths) / 2
+        # default to the geometrically safe cutoff: half the shortest
+        # nonzero lattice translation (== half the min edge only for
+        # orthorhombic cells; the half-min-edge default would fail
+        # IncrementalRDF's validation on any tilted cell).
+        r_max = self.r_max or max_valid_r(cell)
         n_bins = int(np.floor(r_max / self.bin_width)) + 1
 
         self._native = IncrementalRDF(

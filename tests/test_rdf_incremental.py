@@ -120,6 +120,32 @@ def test_moved_moved_trap_through_propose():
     np.testing.assert_array_equal(state.h, state.full_recompute())
 
 
+def test_proposal_owns_its_buffers():
+    """Move objects reuse and mutate their position buffers across
+    trials (e.g. RotateMove writes pos_new in place); the proposal must
+    be immune to that, and commit must not adopt caller memory."""
+
+    state, rng = make_state(seed=20)
+    moved = np.array([2, 5])
+    new = state.positions[moved] + 1.0
+
+    prop = state.propose_move(moved, new)
+    new[:] = 999.0  # caller scribbles over its buffer post-propose
+    moved[:] = 0
+    state.commit(prop)
+
+    assert state.positions.max() < 900.0
+    np.testing.assert_array_equal(state.h, state.full_recompute())
+
+    # cell proposals: same contract for the all-positions buffer.
+    scaled = state.positions * 1.02
+    prop = state.propose_cell(state.cell * 1.02, scaled)
+    scaled[:] = -999.0
+    state.commit(prop)
+    assert state.positions.min() > -900.0
+    np.testing.assert_array_equal(state.h, state.full_recompute())
+
+
 # --- fail-loud validation ---
 
 

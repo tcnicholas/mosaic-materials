@@ -224,6 +224,28 @@ def test_delta_respects_exclusions():
     np.testing.assert_array_equal(delta, expected)
 
 
+def test_direct_flat_cell_coefficient_two_image():
+    """A flat cell where the minimum image needs coefficient 2: a pair
+    separated by 1.4 * lambda_1 (lambda_1 = 2c - a - b) folds to
+    0.4 * lambda_1 ~ 0.196 A via the (-1, -1, 2) lattice offset. A
+    min-image search that cannot reach that image drops the pair."""
+
+    flat = np.array([[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [4.9, 4.9, 0.2]])
+    lam_vec = 2 * flat[2] - flat[0] - flat[1]
+    lam1 = np.linalg.norm(lam_vec)
+    r_max, n_bins = 0.24, 24  # r_max < lambda_1 / 2 ~ 0.245
+
+    base = np.array([1.0, 1.0, 0.05])
+    pos = np.vstack([base, base + 1.4 * lam_vec])  # folds to 0.4 * lam1
+    species = np.zeros(2, dtype=np.int64)
+
+    hist = run_direct(pos, species, flat, r_max, n_bins)
+    ref = reference_histogram(pos, species, flat, r_max, n_bins)
+    np.testing.assert_array_equal(hist, ref)
+    assert hist.sum() == 1
+    assert hist[0, int(0.4 * lam1 * n_bins / r_max)] == 1
+
+
 # --- binning boundaries ---
 
 

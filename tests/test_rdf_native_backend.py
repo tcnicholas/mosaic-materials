@@ -411,6 +411,41 @@ def test_volume_move_triggers_rebuild_and_renormalisation():
         )
 
 
+# --- default r_max on triclinic cells ---
+
+
+def test_native_default_r_max_is_safe_on_triclinic():
+    """min(cell)/2 exceeds the safe cutoff on any tilted cell; the
+    native default must be max_valid_r-aware, not crash at install."""
+
+    from mosaic_materials.rdf.geometry import max_valid_r
+
+    # b nearly parallel to a: the shortest lattice translation is
+    # a - b (~6.3 A), far below every cell edge.
+    cell = np.array([[11.0, 0, 0], [9.0, 6.0, 0], [2.0, 4.0, 12.0]])
+    atoms = random_atoms(seed=10, cell=cell)
+    with make_engine(atoms) as engine:
+        nat_c = RDFConstraint(name="c_nat", backend="native")
+        engine.add_constraint(nat_c)
+        native = nat_c._native
+        assert native.r_max == pytest.approx(max_valid_r(native.cell))
+        assert native.r_max < min(engine.system.cell_lengths) / 2
+
+
+def test_lammps_default_r_max_warns_on_triclinic():
+    """The lammps backend keeps its historical half-min-edge default,
+    which is silently image-biased on triclinic cells — it must at
+    least say so."""
+
+    cell = np.array([[11.0, 0, 0], [9.0, 6.0, 0], [2.0, 4.0, 12.0]])
+    atoms = random_atoms(seed=11, cell=cell)
+    with (
+        make_engine(atoms) as engine,
+        pytest.warns(UserWarning, match="image-biased"),
+    ):
+        engine.add_constraint(RDFConstraint(name="c_lmp", backend="lammps"))
+
+
 # --- regression: LAMMPS tilt-factor ordering ---
 
 

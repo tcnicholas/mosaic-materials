@@ -220,8 +220,12 @@ class IncrementalRDF:
         """Trial a local move of atom subset `moved`; running state is
         untouched until `commit`."""
 
-        moved = np.ascontiguousarray(moved, dtype=np.int64).reshape(-1)
-        new_positions = np.ascontiguousarray(new_positions, dtype=np.float64)
+        # the proposal owns its buffers: callers (move objects) reuse and
+        # mutate theirs across trials, so copy at the boundary.
+        moved = np.array(moved, dtype=np.int64, copy=True).reshape(-1)
+        new_positions = np.array(
+            new_positions, dtype=np.float64, order="C", copy=True
+        )
 
         n = self.positions.shape[0]
         if moved.size == 0:
@@ -276,10 +280,18 @@ class IncrementalRDF:
         The new cell must be a uniform scaling of the committed cell;
         any other cell change (shear, restyle) fails loudly — V1 has no
         validated path for it.
+
+        A cell that would shrink the box below the frozen ``r_max``
+        *raises* rather than signalling a rejection. This is deliberate:
+        auto-rejecting such moves would silently impose a hard wall in V
+        and bias the NPT ensemble, so the user must instead choose an
+        ``r_max`` with enough margin for the intended volume range.
         """
 
-        new_cell = np.asarray(new_cell, dtype=np.float64)
-        new_positions = np.ascontiguousarray(new_positions, dtype=np.float64)
+        new_cell = np.array(new_cell, dtype=np.float64, copy=True)
+        new_positions = np.array(
+            new_positions, dtype=np.float64, order="C", copy=True
+        )
 
         if new_positions.shape != self.positions.shape:
             raise ValueError(
@@ -302,8 +314,10 @@ class IncrementalRDF:
         if self.r_max > limit + 1e-12:
             raise ValueError(
                 f"cell move would shrink the box below the frozen r_max="
-                f"{self.r_max:.6g} (limit {limit:.6g}); reject the move or "
-                "restart with a smaller r_max"
+                f"{self.r_max:.6g} (safe limit {limit:.6g}). This raises "
+                "deliberately: auto-rejecting would silently impose a hard "
+                "wall in V and bias the NPT ensemble. Restart with an "
+                "r_max that leaves margin for the intended volume range."
             )
 
         trial_h = self.full_recompute(new_positions, new_cell)
@@ -319,11 +333,15 @@ class IncrementalRDF:
         """Fold a proposal into the running state (the accept branch)."""
 
         if proposal.new_cell is not None:
+            assert proposal.all_positions is not None
             self._set_cell(proposal.new_cell)
             self.positions = proposal.all_positions
             self.h = proposal.trial_h
             self.cell_rebuilds += 1
         else:
+            assert proposal.moved is not None
+            assert proposal.new_positions is not None
+            assert proposal.delta_h is not None
             self.positions[proposal.moved] = proposal.new_positions
             self.h += proposal.delta_h
             self.accepted_moves += 1

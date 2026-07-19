@@ -157,6 +157,45 @@ def test_min_image_competing_image_boundaries():
         assert np.allclose(got, ref, rtol=0.0, atol=1e-9)
 
 
+FLAT = np.array([[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [4.9, 4.9, 0.2]])
+"""A flat cell whose shortest lattice vector needs coefficient 2:
+lambda_1 = 2c - a - b = (-0.2, -0.2, 0.4) ~ 0.49 — the class of cell
+that defeats naive (single-pass) pairwise-reduction claims."""
+
+
+def test_flat_cell_shortest_vector_needs_coefficient_two():
+    lam1 = np.linalg.norm(2 * FLAT[2] - FLAT[0] - FLAT[1])
+    assert lam1 == pytest.approx(np.sqrt(0.24))
+    assert shortest_lattice_vector(FLAT) == pytest.approx(lam1, rel=1e-12)
+    assert enumerate_shortest_vector(FLAT) == pytest.approx(lam1, rel=1e-12)
+    assert max_valid_r(FLAT) == pytest.approx(lam1 / 2)
+    # Minkowski reduction must surface lambda_1 as a basis vector.
+    red = reduce_cell(FLAT)
+    assert np.linalg.norm(red, axis=1).min() == pytest.approx(lam1)
+
+
+def test_flat_cell_min_image_matches_enumeration():
+    rng = np.random.default_rng(6)
+    deltas = rng.uniform(-30.0, 30.0, size=(400, 3))
+    got = min_image_distances(deltas, FLAT)
+    ref = enumerate_min_image(deltas, FLAT)
+    assert np.allclose(got, ref, rtol=0.0, atol=1e-9)
+
+    # probes along the coefficient-2 direction, straddling half-lambda_1.
+    lam_vec = 2 * FLAT[2] - FLAT[0] - FLAT[1]
+    probes = []
+    for t in (0.3, 0.5, 0.7, 1.0, 1.4, 2.5):
+        for eps in (-1, 0, 1):
+            probes.append(np.nextafter(t * lam_vec, eps * 1e30 * np.ones(3)))
+    probes = np.array(probes)
+    assert np.allclose(
+        min_image_distances(probes, FLAT),
+        enumerate_min_image(probes, FLAT),
+        rtol=0.0,
+        atol=1e-9,
+    )
+
+
 def test_min_image_shorter_combination_than_any_basis_vector():
     """A cell whose shortest lattice vector is a - b: componentwise
     rounding alone (no image search) would get these wrong."""
