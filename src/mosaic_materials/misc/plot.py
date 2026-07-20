@@ -1,7 +1,5 @@
 from typing import Any, Mapping
 
-import matplotlib.pyplot as plt
-
 _cm_to_inch: float = 1 / 2.54
 
 STYLE_DEFAULTS: Mapping[str, Any] = {
@@ -28,5 +26,8 @@ STYLE_DEFAULTS: Mapping[str, Any] = {
 
 def set_style() -> None:
     """Update matplotlib's rcParams with STYLE_DEFAULTS."""
+
+    import matplotlib.pyplot as plt
+
 
     plt.rcParams.update(STYLE_DEFAULTS)

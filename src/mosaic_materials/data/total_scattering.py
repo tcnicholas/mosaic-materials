@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
-import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
-from matplotlib.axes import Axes
 
-from mosaic_materials.misc.plot import set_style
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
 
 T = TypeVar("T", bound="ScatteringData")
 
@@ -184,6 +183,12 @@ class ScatteringData:
         Line2D
             The plotted line object.
         """
+
+        # lazy: matplotlib must not load on the constraints hot path
+        # (review-response 01 quality win 1).
+        import matplotlib.pyplot as plt
+
+        from mosaic_materials.misc.plot import set_style
 
         set_style()
 

@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
-from matplotlib.axes import Axes
 
-from mosaic_materials.misc.plot import set_style
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
 
 
 @dataclass
@@ -76,6 +75,14 @@ class SimulationState:
         Axes
             The Axes you drew on.
         """
+
+        # matplotlib is deliberately NOT imported at module scope: the
+        # constraints hot path imports SimulationState, and pulling in
+        # matplotlib there costs ~0.5 s of import time per process
+        # (review-response 01 quality win 1).
+        import matplotlib.pyplot as plt
+
+        from mosaic_materials.misc.plot import set_style
 
         set_style()
 
