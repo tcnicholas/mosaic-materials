@@ -35,17 +35,30 @@ class System:
     ):
         self.lmp = lmp
 
-        ids = np.asarray(lmp.gather_atoms("id"), dtype=np.int64)
+        # LAMMPS's ordered gather itself refuses non-consecutive IDs
+        # (an opaque library/wrapper error, and concat-gather is not
+        # proxied by every pylammpsmpi version) — so attempt it and
+        # convert a refusal into the contract error.
+        try:
+            ids = np.asarray(lmp.gather_atoms("id"), dtype=np.int64)
+        except Exception as err:
+            raise ValueError(
+                "atom IDs must be exactly 1..N (dense, order-aligned "
+                "under gather); the ordered gather refused this system, "
+                "which usually means sparse/non-consecutive IDs. "
+                "Renumber the input (e.g. reset_atoms id) before "
+                "loading (review-response 01-E)."
+            ) from err
         if ids.size and not np.array_equal(
             ids, np.arange(1, ids.size + 1, dtype=np.int64)
         ):
             raise ValueError(
-                "atom IDs must be exactly 1..N in gather order (dense, "
-                f"order-aligned); got min={ids.min()}, max={ids.max()}, "
-                f"N={ids.size}. Renumber the input (e.g. reset_atoms id) "
-                "before loading (review-response 01-E)."
+                "atom IDs must be exactly 1..N in gather order; got "
+                f"min={ids.min()}, max={ids.max()}, N={ids.size}. "
+                "Renumber the input (e.g. reset_atoms id) before "
+                "loading (review-response 01-E)."
             )
-        # seed the cached property with the validated gather.
+        # the validated gather doubles as the ordered ID cache.
         self.__dict__["all_atom_ids"] = ids
 
         self.cell = get_lammps_cell(lmp, units)
