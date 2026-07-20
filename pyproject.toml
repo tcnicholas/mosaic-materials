@@ -58,6 +58,9 @@ publish = ["build", "twine"]
 # Collect only the package test suite; keep bare `pytest` from recursing
 # into local-only scratch trees (e.g. an untracked working copy).
 testpaths = ["tests"]
+markers = [
+    "slow: long statistical/end-to-end tests (deselect with -m 'not slow')",
+]
 
 [tool.bumpver]
 current_version = "0.1.6"

@@ -1,6 +1,30 @@
 import numpy as np
 
 
+def stage_accept(factor: float, rng: np.random.Generator | None = None) -> bool:
+    """One Metropolis stage on a single log-acceptance ``factor``.
+
+    Accept with probability ``min(1, exp(-factor))``; a uniform is drawn
+    from ``rng`` only when ``factor > 0`` (matching the single-stage
+    convention in `nvt_accept`), so a stage consumes the RNG stream
+    exactly as a same-factor single test would.
+
+    Exact two-stage / delayed acceptance: for symmetric proposals and a
+    target that factorises as ``exp(-(f1 + f2))``, running two independent
+    stages ``stage_accept(f1) and stage_accept(f2)`` reproduces the target
+    exactly — each stage satisfies detailed balance for its own factor, so
+    the product kernel satisfies it for the product target. This is NOT an
+    approximation (cf. 05-delayed-acceptance.md); the accept *probability*
+    is order-independent, so which factor is tested first is chosen purely
+    to skip the more expensive computation, per move type.
+    """
+
+    if factor <= 0.0:
+        return True
+    rng = rng or np.random.default_rng()
+    return np.log(rng.random()) < -factor
+
+
 def nvt_accept(
     U_old: float,
     U_new: float,

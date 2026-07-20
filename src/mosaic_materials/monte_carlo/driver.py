@@ -9,7 +9,11 @@ from ase.units import GPa, kB
 
 from mosaic_materials.monte_carlo.adapt import MoveSpec
 from mosaic_materials.monte_carlo.callbacks import DriverCallback
-from mosaic_materials.monte_carlo.criteria import npt_accept, nvt_accept
+from mosaic_materials.monte_carlo.criteria import (
+    npt_accept,
+    nvt_accept,
+    stage_accept,
+)
 from mosaic_materials.monte_carlo.schedules import Schedule
 from mosaic_materials.state.state import SimulationState
 
@@ -37,6 +41,7 @@ class MCDriver:
         pressure_schedule: Schedule | None = None,
         callbacks: Sequence[DriverCallback] = (),
         tune_until: int | Literal["forever"] | None = None,
+        acceptance: Literal["standard", "delayed"] = "standard",
     ):
         """
         tune_until
@@ -76,6 +81,26 @@ class MCDriver:
                 "wrong on skewed cells "
                 "(.plans/review-response/01-correctness-gate.md, item A)."
             )
+
+        # --- acceptance protocol ---
+        # "delayed" is exact two-stage (delayed) acceptance: cheapest
+        # factor first per move type, the expensive factor evaluated only
+        # on stage-1 survival. It is an opt-in NEW chain [CHAIN-BREAKING
+        # when enabled]: it draws the two stages' uniforms in a fixed
+        # per-move-type order, so seeded trajectories differ from the
+        # single-stage protocol by construction (05-delayed-acceptance.md).
+        if acceptance not in ("standard", "delayed"):
+            raise ValueError(
+                f"acceptance must be 'standard' or 'delayed', got "
+                f"{acceptance!r}"
+            )
+        if acceptance == "delayed" and pressure_schedule is not None:
+            raise NotImplementedError(
+                "delayed acceptance is NVT-only for now (the NPT PΔV + "
+                "Jacobian factorisation is not yet implemented); pass "
+                "pressure_schedule=None."
+            )
+        self.acceptance = acceptance
 
         # --- available moves ---
         self.move_specs = list(move_specs)
@@ -172,6 +197,68 @@ class MCDriver:
         i = int(self.rng.choice(len(self.move_specs), p=self._move_probs))
         return self.move_specs[i]
 
+    def _decide_delayed(self, move, chi2_old, U_old):
+        """Two-stage (delayed) acceptance for an already-proposed move.
+
+        Cheapest factor first per move type — χ² for local moves (the
+        RDF delta is cheap; the energy is a LAMMPS force call), energy for
+        volume moves (a cheap βΔU rejection skips the O(N²) histogram
+        rebuild). The expensive factor's computation is DEFERRED and only
+        runs on stage-1 survival, so a stage-1 rejection never triggers it
+        (for χ²-first this means the LAMMPS ``run 1`` is skipped entirely).
+
+        RNG order (frozen): the two stages draw their uniforms in the
+        per-move-type order above, each stage drawing only when its factor
+        is strictly positive (`stage_accept`).
+
+        Returns ``(accept, chi2_new, U_new, trial_state, rdf_staged)``;
+        ``rdf_staged`` records whether ``notify_move_proposed`` ran, so the
+        caller can match commit/discard exactly.
+        """
+
+        cache: dict = {}
+
+        def eval_chi2():
+            if "chi2" not in cache:
+                self.engine.notify_move_proposed(move)
+                cache["rdf_staged"] = True
+                ts = SimulationState()
+                cache["chi2"] = (self._compute_chi2(ts), ts)
+            return cache["chi2"]
+
+        def eval_energy():
+            if "energy" not in cache:
+                self.engine.lmp.command("run 1 post no")
+                self.engine._needs_compute = False
+                if self._enthalpy_c:
+                    u = self._enthalpy_c.compute(SimulationState())
+                else:
+                    u = 0.0
+                cache["energy"] = u
+            return cache["energy"]
+
+        stages = (
+            ("energy", "chi2")
+            if getattr(move, "changes_box", False)
+            else ("chi2", "energy")
+        )
+
+        chi2_new, U_new, trial_state = chi2_old, U_old, None
+        accept = True
+        for kind in stages:
+            if kind == "chi2":
+                chi2_new, trial_state = eval_chi2()
+                factor = chi2_new - chi2_old
+            else:
+                U_new = eval_energy()
+                factor = self.beta * (U_new - U_old)
+            if not stage_accept(factor, self.rng):
+                accept = False
+                break
+        return accept, chi2_new, U_new, trial_state, cache.get(
+            "rdf_staged", False
+        )
+
     def _update_thermo_controls(self, step: int) -> None:
         """Update temperature and pressure based on the current step."""
 
@@ -216,6 +303,34 @@ class MCDriver:
 
             # --- propose ---
             move.propose()
+
+            # --- delayed (two-stage) acceptance: separate path ---
+            if self.acceptance == "delayed":
+                (accept, χ2_new, U_new, da_trial_state,
+                 rdf_staged) = self._decide_delayed(move, χ2_old, U_old)
+                V_new = self.system.volume
+                if accept:
+                    self._chi2 = χ2_new
+                    self._U = U_new
+                    self._V = V_new
+                    if da_trial_state is not None:
+                        self.state = da_trial_state
+                    if hasattr(move, "accept"):
+                        move.accept()
+                    self.engine.notify_move_accepted(move)
+                    spec.record(True)
+                else:
+                    move.reject()
+                    if rdf_staged:
+                        self.engine.notify_move_rejected(move)
+                    spec.record(False)
+                for cb in self.callbacks:
+                    cb(self, step + start, spec, accept,
+                       self._chi2, self._U, self._V)
+                yield (step + start, spec.name, accept,
+                       self._chi2, self._U, self._V)
+                continue
+
             self.engine.notify_move_proposed(move)
             self.engine.lmp.command("run 1 post no")
 
