@@ -54,6 +54,11 @@ dev = ["bumpver", "ruff"]
 docs = ["mkdocs-material"]
 publish = ["build", "twine"]
 
+[tool.pytest.ini_options]
+# Collect only the package test suite; keep bare `pytest` from recursing
+# into local-only scratch trees (e.g. an untracked working copy).
+testpaths = ["tests"]
+
 [tool.bumpver]
 current_version = "0.1.6"
 version_pattern = "MAJOR.MINOR.PATCH"
