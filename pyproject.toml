@@ -51,6 +51,7 @@ where = ["src"]
 [project.optional-dependencies]
 tests = ["pytest", "pytest-cov"]
 dev = ["bumpver", "ruff"]
+docs = ["mkdocs-material"]
 publish = ["build", "twine"]
 
 [tool.bumpver]
