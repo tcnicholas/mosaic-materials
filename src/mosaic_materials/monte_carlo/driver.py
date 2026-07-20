@@ -332,6 +332,20 @@ class MCDriver:
                 continue
 
             self.engine.notify_move_proposed(move)
+
+            # B (oracle-defect fix): a change_box (this volume proposal, or
+            # a prior rejected volume's box restore) can leave stale
+            # occasional-list state on the lammps RDF compute; re-register
+            # the request BEFORE the run 1 that rebuilds its list. No-op
+            # for the native backend (_rdf_reregister is None there), so
+            # the volume-free / native paths are byte-unchanged.
+            if self.engine._rdf_reregister is not None and (
+                getattr(move, "changes_box", False)
+                or self.engine._restored_box_pending
+            ):
+                self.engine.reregister_rdf_compute()
+                self.engine._restored_box_pending = False
+
             self.engine.lmp.command("run 1 post no")
 
             # the run above refreshed forces/computes; constraints must not
@@ -398,6 +412,14 @@ class MCDriver:
             else:
                 move.reject()
                 self.engine.notify_move_rejected(move)
+                # B: a rejected volume move restores the box via change_box,
+                # leaving stale occasional-list state for the NEXT
+                # evaluation — arm the flag (lammps backend only).
+                if (
+                    self.engine._rdf_reregister is not None
+                    and getattr(move, "changes_box", False)
+                ):
+                    self.engine._restored_box_pending = True
                 spec.record(False)
 
             # --- call all callbacks ---

@@ -136,7 +136,7 @@ class RDFConstraint(Constraint):
                 raise ValueError(message)
             warnings.warn(message, UserWarning, stacklevel=2)
 
-        pair_str = " ".join(
+        self._pair_str = " ".join(
             f"{a} {b}" for a, b in engine.system.element_pair_patterns
         )
 
@@ -148,7 +148,7 @@ class RDFConstraint(Constraint):
         engine.lmp.command("neigh_modify one 100000 page 1000000")
         engine.lmp.command(f"comm_modify cutoff {r_max + self.cutoff_buffer}")
         engine.lmp.command(
-            f"compute {cid} all rdf {n_bins} {pair_str} cutoff {r_max}"
+            f"compute {cid} all rdf {n_bins} {self._pair_str} cutoff {r_max}"
         )
         engine.lmp.command("run 0")
 
@@ -160,6 +160,36 @@ class RDFConstraint(Constraint):
         self._r_values = engine.lmp.extract_compute(
             self._compute_id, 0, 2, self._nbins, self._arr_width
         )[:, 0]
+
+        # B (oracle-defect fix): let the driver force a fresh occasional-
+        # list lifecycle on this compute at box transitions.
+        engine._rdf_reregister = self.reregister_lammps_compute
+
+    def reregister_lammps_compute(self) -> None:
+        """Uncompute + re-register the compute rdf to force a fresh
+        occasional-list request lifecycle.
+
+        A change_box (a volume proposal, or the box restore of a rejected
+        volume move) can leave stale occasional-list state on the compute
+        rdf that survives between same-timestep runs and corrupts the next
+        evaluation; re-registering the request clears it. The reviewer's
+        stencil-stride account of that state is source-consistent and
+        production-consistent but not yet independently reproduced.
+
+        Same n_bins / pairs / cutoff, so the r-grid is unchanged; the
+        caller's next run (the driver's existing run 1, or the public-API
+        `run 0` below) builds the fresh compute's list — no extra run 1,
+        no reset_timestep, no remap, no cutoff/skin change.
+        """
+
+        if self.backend != "lammps" or self._compute_id is None:
+            return
+        lmp = self.engine.lmp
+        lmp.command(f"uncompute {self._compute_id}")
+        lmp.command(
+            f"compute {self._compute_id} all rdf {self._nbins} "
+            f"{self._pair_str} cutoff {self.r_max}"
+        )
 
     def _install_native(self, engine: MCEngine) -> None:
         system = engine.system
@@ -277,6 +307,17 @@ class RDFConstraint(Constraint):
         return self._compute_native(state)
 
     def _compute_lammps(self, state: SimulationState) -> float:
+        # public-API path: if a box transition armed the pending flag and
+        # no driver re-registered before this call (e.g. compute invoked
+        # directly after a terminal rejection), consume it here — fresh
+        # request lifecycle + a single build run (run 0 pre yes post no,
+        # not a dynamics run 1) so the extract below reads a valid list.
+        if self.engine._restored_box_pending:
+            self.reregister_lammps_compute()
+            self.engine.lmp.command("run 0 pre yes post no")
+            self.engine._restored_box_pending = False
+            self.engine._needs_compute = False
+
         if self.engine._needs_compute:
             self.engine.lmp.command("run 1")
 
@@ -466,6 +507,10 @@ class RDFConstraint(Constraint):
             self.engine.unregister_compute(self._compute_id)
             self._compute_id = None
 
+        if getattr(self.engine, "_rdf_reregister", None) == (
+            self.reregister_lammps_compute
+        ):
+            self.engine._rdf_reregister = None
         if getattr(self.engine, "_native_state_provider", None) is self:
             self.engine._native_state_provider = None
         self._native = None

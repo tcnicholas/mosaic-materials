@@ -77,6 +77,21 @@ class MCEngine:
         # a rejection and the next reconcile choke point.
         self._lammps_dirty: list = []
 
+        # lammps-backend RDF only: a change_box (a volume proposal, or the
+        # box restore of a rejected volume move) can leave stale
+        # occasional-list state on the compute rdf that survives between
+        # same-timestep runs and corrupts the next evaluation. Cleared by
+        # re-registering the compute request before the next run. The
+        # reviewer's stencil-stride account of this state is
+        # source-consistent and production-consistent but not yet
+        # independently reproduced. `_rdf_reregister` is set by a
+        # lammps-backend RDFConstraint at install (None for native, so
+        # the whole mechanism is a no-op there); `_restored_box_pending`
+        # is armed after a rejected volume move and consumed at the next
+        # evaluation.
+        self._rdf_reregister = None
+        self._restored_box_pending = False
+
     # --- properties for units / boundary / atom style ---
 
     @property
@@ -320,6 +335,14 @@ class MCEngine:
         ids = self.system.all_atom_ids
         _, images = provider.positions_images(ids)
         self.lmp.scatter_atoms("image", images, ids=ids)
+
+    def reregister_rdf_compute(self) -> None:
+        """Force a fresh occasional-list request lifecycle on the lammps
+        RDF compute (uncompute + re-register) after a change_box. No-op
+        unless a lammps-backend RDFConstraint registered the callback."""
+
+        if self._rdf_reregister is not None:
+            self._rdf_reregister()
 
     # --- transactional move notifications ---
 
