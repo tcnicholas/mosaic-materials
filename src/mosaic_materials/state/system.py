@@ -94,8 +94,20 @@ class System:
         return fractional_coords @ self.cell
 
     def atoms_in_molecule(self, mol_id: int) -> npt.NDArray[np.int_]:
-        """Return the LAMMPS atom IDs that have molecule-tag == mol_id."""
+        """Return the LAMMPS atom IDs that have molecule-tag == mol_id.
 
+        Molecule-tag contract: tag 0 means *untagged* (LAMMPS's default
+        for atoms without molecule IDs) and never denotes a molecule —
+        asking for it raises rather than treating every untagged atom
+        as one giant molecule (review-response 01, quality win 4).
+        """
+
+        if mol_id == 0:
+            raise ValueError(
+                "molecule-tag 0 means 'untagged', not a molecule; this "
+                "system's untagged atoms cannot be addressed as one "
+                "(review-response 01, quality win 4)."
+            )
         try:
             return self._molecule_atom_map[mol_id]
         except KeyError:
@@ -119,9 +131,16 @@ class System:
         """
 
         rng = rng or np.random.default_rng()
+        # tag 0 is 'untagged', never pickable as a molecule.
         mols = self.all_molecule_ids
+        mols = mols[mols != 0]
         if mols.size == 0:
-            raise ValueError("No molecules present in the system.")
+            raise ValueError(
+                "no tagged molecules in this system (all molecule-tags "
+                "are 0, i.e. an untagged atomic system) — molecular "
+                "moves are not applicable "
+                "(review-response 01, quality win 4)."
+            )
 
         mol = int(rng.choice(mols))
         atom_ids = self.atoms_in_molecule(mol)

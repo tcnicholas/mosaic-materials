@@ -687,6 +687,31 @@ def test_system_volume_cached_and_invalidated_by_refresh_box():
         assert v3 == pytest.approx(12.0**3)
 
 
+# --- molecule-tag contract (review-response 01, quality win 4) ---
+
+
+def test_untagged_system_is_not_one_giant_molecule():
+    """Atoms loaded without mol-ids carry tag 0 = 'untagged'; picking a
+    molecule there must raise, not hand back the whole box."""
+
+    atoms = random_atoms(seed=17, n=12)  # no mol_size -> untagged
+    with make_engine(atoms) as engine:
+        rng = np.random.default_rng(0)
+        with pytest.raises(ValueError, match="untagged"):
+            engine.system.pick_random_molecule(rng)
+        with pytest.raises(ValueError, match="untagged"):
+            engine.system.atoms_in_molecule(0)
+
+
+def test_tagged_molecules_still_pickable():
+    atoms = random_atoms(seed=18, n=12, mol_size=3)
+    with make_engine(atoms) as engine:
+        mol, ids = engine.system.pick_random_molecule(
+            np.random.default_rng(1)
+        )
+        assert mol >= 1 and len(ids) == 3
+
+
 # --- dense atom-ID contract (review-response 01-E) ---
 
 
