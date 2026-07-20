@@ -61,6 +61,13 @@ def test_enthalpy_label():
     assert EnthalpyConstraint(300.0).label() == "c_enthalpy"
 
 
+def test_enthalpy_nonunit_weight_raises():
+    # the driver applies beta exactly once; a weight would be silently
+    # dead (review-response 01, quality win 2).
+    with pytest.raises(ValueError, match="weight"):
+        EnthalpyConstraint(300.0, weight=2.0)
+
+
 # --- X-ray form-factor table ---
 
 
