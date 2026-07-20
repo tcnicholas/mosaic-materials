@@ -159,14 +159,17 @@ class MCEngine:
         self.lmp.command(f"create_box {len(atom_types)} 1")
         set_lammps_masses(self.lmp, atom_types)
 
+        # positional call: pylammpsmpi renamed the id/type keywords to
+        # atomid/atype in newer releases (LAMMPS 2026); the positional
+        # order (n, id, type, x, v, image, shrinkexceed) is stable.
         self.lmp.create_atoms(
-            n=len(atoms),
-            id=range(1, len(atoms) + 1),
-            type=all_atom_types,
-            x=positions,
-            v=None,
-            image=None,
-            shrinkexceed=False,
+            len(atoms),
+            list(range(1, len(atoms) + 1)),
+            all_atom_types,
+            positions,
+            None,
+            None,
+            False,
         )
 
         if "mol-id" in atoms.arrays:
