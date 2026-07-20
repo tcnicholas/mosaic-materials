@@ -38,3 +38,4 @@ local-lammps.sh
 dist/
 _to_delete/
 *.pdf
+untracked/
