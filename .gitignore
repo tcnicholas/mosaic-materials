@@ -23,11 +23,18 @@ local.ipynb
 l*.ipynb
 example/
 **/log.lammps
+.hpc
+.benchmarks
 
-# --- Sphinx build artifacts ---
-docs/_build/
-docs/_doctrees/
-docs/.doctrees/
-docs/_autosummary/
-docs/source/_autoapi/
+# --- docs (MkDocs) ---
+site/
+docs-old_to_delete/
 local-lammps.sh
+
+# private — never commit
+.benchmarks/
+.hpc/
+.plans/
+dist/
+_to_delete/
+*.pdf
