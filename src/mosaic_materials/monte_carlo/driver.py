@@ -94,12 +94,9 @@ class MCDriver:
                 f"acceptance must be 'standard' or 'delayed', got "
                 f"{acceptance!r}"
             )
-        if acceptance == "delayed" and pressure_schedule is not None:
-            raise NotImplementedError(
-                "delayed acceptance is NVT-only for now (the NPT PΔV + "
-                "Jacobian factorisation is not yet implemented); pass "
-                "pressure_schedule=None."
-            )
+        # NPT delayed acceptance (06): the thermodynamic stage folds in
+        # βPΔV and the (N+1)·ln(V'/V) Jacobian (see _decide_delayed); the
+        # NVT path is byte-unchanged. No guard needed.
         self.acceptance = acceptance
 
         # --- available moves ---
@@ -197,15 +194,46 @@ class MCDriver:
         i = int(self.rng.choice(len(self.move_specs), p=self._move_probs))
         return self.move_specs[i]
 
-    def _decide_delayed(self, move, chi2_old, U_old):
+    def _thermo_factor(self, move, U_old, V_old, U_new):
+        """Log-acceptance factor for the thermodynamic (energy) stage.
+
+        NVT (``self.pressure is None``): ``β·ΔU`` — byte-identical to the
+        pre-06 behaviour. NPT: the full isothermal-isobaric factor
+        ``β(ΔU + PΔV) − (N+1)·ln(V'/V)`` (06), mirroring `npt_accept`
+        exactly (same GPa conversion, same ``jacobian_power``, same
+        log-volume Jacobian power N+1 — verified against
+        ``VolumeMove.propose``'s ln-V-symmetric draw). For a local move
+        under NPT the box is unchanged, so ΔV = 0 and ln(V'/V) = 0 and it
+        collapses back to ``β·ΔU``.
+        """
+
+        dU = U_new - U_old
+        if self.pressure is None:
+            return self.beta * dU
+        V_new = self.system.volume
+        dV = V_new - V_old
+        ln_ratio = np.log(V_new) - np.log(V_old)
+        jac = getattr(move, "jacobian_power", None)
+        n = jac() if jac is not None else self.system.all_atom_ids.size
+        jpow = n + 1  # log-volume proposal (Δ = ln V), matches npt_accept
+        return self.beta * (dU + self.pressure * GPa * dV) - jpow * ln_ratio
+
+    def _decide_delayed(self, move, chi2_old, U_old, V_old):
         """Two-stage (delayed) acceptance for an already-proposed move.
 
         Cheapest factor first per move type — χ² for local moves (the
         RDF delta is cheap; the energy is a LAMMPS force call), energy for
-        volume moves (a cheap βΔU rejection skips the O(N²) histogram
-        rebuild). The expensive factor's computation is DEFERRED and only
-        runs on stage-1 survival, so a stage-1 rejection never triggers it
-        (for χ²-first this means the LAMMPS ``run 1`` is skipped entirely).
+        volume moves (a cheap thermodynamic rejection skips the O(N²)
+        histogram rebuild). The expensive factor's computation is DEFERRED
+        and only runs on stage-1 survival, so a stage-1 rejection never
+        triggers it (for χ²-first this means the LAMMPS ``run 1`` is
+        skipped entirely).
+
+        The thermodynamic stage factor is ``β·ΔU`` under NVT and the full
+        ``β(ΔU + PΔV) − (N+1)ln(V'/V)`` under NPT (06, via
+        ``_thermo_factor``); summed with the χ² factor it reproduces the
+        single-stage ``npt_accept`` cost, so DA is distributionally (not
+        step-) equivalent to standard. NVT is byte-unchanged.
 
         RNG order (frozen): the two stages draw their uniforms in the
         per-move-type order above, each stage drawing only when its factor
@@ -251,7 +279,7 @@ class MCDriver:
                 factor = chi2_new - chi2_old
             else:
                 U_new = eval_energy()
-                factor = self.beta * (U_new - U_old)
+                factor = self._thermo_factor(move, U_old, V_old, U_new)
             if not stage_accept(factor, self.rng):
                 accept = False
                 break
@@ -307,7 +335,8 @@ class MCDriver:
             # --- delayed (two-stage) acceptance: separate path ---
             if self.acceptance == "delayed":
                 (accept, χ2_new, U_new, da_trial_state,
-                 rdf_staged) = self._decide_delayed(move, χ2_old, U_old)
+                 rdf_staged) = self._decide_delayed(move, χ2_old, U_old,
+                                                     V_old)
                 V_new = self.system.volume
                 if accept:
                     self._chi2 = χ2_new

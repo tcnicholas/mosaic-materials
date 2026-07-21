@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import tempfile
 import warnings
 from concurrent.futures import Future
@@ -12,6 +13,11 @@ import numpy.typing as npt
 from mosaic_materials.constraints.constraint import Constraint
 from mosaic_materials.moves.move import BaseMove, MoveStrategy
 from mosaic_materials.rdf.geometry import max_valid_r, min_image_distances
+
+logger = logging.getLogger(__name__)
+
+# LAMMPS neighbour skin (`neighbor 1.0 bin`); binsize_optimal = 0.5*(cut+skin).
+_LAMMPS_SKIN = 1.0
 from mosaic_materials.rdf.incremental import IncrementalRDF, RDFProposal
 from mosaic_materials.rdf.kernels import build_exclusion_csr
 from mosaic_materials.state.state import SimulationState
@@ -165,6 +171,48 @@ class RDFConstraint(Constraint):
         # list lifecycle on this compute at box transitions.
         engine._rdf_reregister = self.reregister_lammps_compute
 
+        # 06 r_max policy: report NPT contraction headroom + stencil warning.
+        self._report_rmax_headroom(engine, lammps_bins=True)
+
+    def _report_rmax_headroom(self, engine: MCEngine,
+                              lammps_bins: bool) -> None:
+        """Chain-start r_max policy report (06).
+
+        For an NPT chain the box contracts, so r_max must be chosen from the
+        EXPECTED MINIMUM box, not the install box: r_max reaches the
+        image-bias limit (box/2) once the shortest edge contracts to
+        2*r_max. Log the tolerable isotropic volume contraction (≈8% at the
+        default r_max = min(L)/2 − 1, skin 1.0), and — on the lammps
+        backend — warn if r_max + skin lands on an exact rational fraction
+        of min(L), i.e. the box sits on a neighbour bin-count threshold (the
+        oracle-defect regime: a small contraction flips the stencil; the B
+        fix clears it but the topology edge stays fragile)."""
+
+        r = float(self.r_max)
+        lengths = np.asarray(engine.system.cell_lengths, float)
+        lmin = float(lengths.min())
+        scale_crit = 2.0 * r / lmin
+        tol = 1.0 - scale_crit ** 3 if scale_crit < 1.0 else 0.0
+        logger.info(
+            "[rdf %s] r_max=%.4f Å  min(L)=%.4f Å (box/2=%.4f); NPT headroom: "
+            "tolerable isotropic volume contraction ≈ %.1f%% before r_max "
+            "hits box/2. Pick r_max from the expected MINIMUM box, not the "
+            "install box.", self.name, r, lmin, lmin / 2.0, 100.0 * tol)
+        if lammps_bins:
+            binsize = 0.5 * (r + _LAMMPS_SKIN)
+            ratio = lmin / binsize            # bins along the shortest edge
+            nearest = round(ratio)
+            if nearest >= 1 and abs(ratio - nearest) < 0.02:
+                warnings.warn(
+                    f"[rdf {self.name}] r_max+skin={r + _LAMMPS_SKIN:.4f} Å "
+                    f"puts min(L)/binsize = {ratio:.5f} within "
+                    f"{abs(ratio - nearest):.1e} of integer {nearest}: the box "
+                    "sits on a neighbour bin-count threshold, where a small "
+                    "NPT contraction flips the stencil (the oracle-defect "
+                    "regime — cleared by the B fix but still a fragile edge). "
+                    "Nudge r_max so r_max+skin is off exact rational fractions "
+                    "of min(L).", UserWarning, stacklevel=2)
+
     def reregister_lammps_compute(self) -> None:
         """Uncompute + re-register the compute rdf to force a fresh
         occasional-list request lifecycle.
@@ -259,6 +307,10 @@ class RDFConstraint(Constraint):
         self.r_max = r_max
         self._nbins = n_bins
         self._r_values = self._native.r_values
+
+        # 06 r_max policy: NPT contraction headroom (native rebuilds fully,
+        # so the stencil warning is lammps-only).
+        self._report_rmax_headroom(engine, lammps_bins=False)
 
         # native state additionally tracks image flags so it can serve
         # moves their old (pos, img) without a LAMMPS round-trip; the

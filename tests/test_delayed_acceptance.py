@@ -111,14 +111,16 @@ def local_specs():
 # --- driver-level gates ---
 
 
-def test_delayed_requires_nvt():
+def test_delayed_accepts_npt():
+    """06: delayed acceptance now supports NPT (the βPΔV + Jacobian fold);
+    constructing a delayed+pressure driver no longer raises."""
     engine = make_engine()
     try:
         add_constraints(engine)
-        with pytest.raises(NotImplementedError, match="NVT-only"):
-            MCDriver(engine, local_specs(), ConstantSchedule(300.0),
-                     pressure_schedule=ConstantSchedule(0.0),
-                     tune_until="forever", acceptance="delayed")
+        driver = MCDriver(engine, local_specs(), ConstantSchedule(300.0),
+                          pressure_schedule=ConstantSchedule(0.0),
+                          tune_until="forever", acceptance="delayed")
+        assert driver.acceptance == "delayed"
     finally:
         engine.close()
 
